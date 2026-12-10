@@ -238,7 +238,7 @@ fn a_project_in_code_page_1251_holds_names_and_source_in_it() {
 }
 
 #[test]
-fn only_a_locked_project_has_protection_lines() {
+fn only_a_locked_project_has_cmg_dpb_and_gc_lines() {
     let has = |project: Project, key: &str| {
         project_lines(&mut open(project.build()))
             .iter()
@@ -270,7 +270,7 @@ fn offsets_and_sources(bytes: Vec<u8>) -> Vec<(u32, Vec<u8>)> {
 }
 
 #[test]
-fn a_project_as_office_saves_one_has_p_code_and_a_versioned_cache() {
+fn a_project_as_office_saves_one_has_p_code_and_a_versioned_vba_project() {
     let project = Project::new()
         .module(Module::procedural("Module1").source("Sub A()\r\nEnd Sub\r\n"))
         .module(Module::class("Class1").p_code(5000));
@@ -508,13 +508,26 @@ fn every_project_reopens_strictly_and_every_module_reads_back() {
 #[test]
 fn every_package_holds_a_vba_project_that_reopens_strictly() {
     for (name, package) in support::fixture::packages() {
-        for (part, bytes) in parts(package.build()) {
-            if part.ends_with("project.bin") || part.ends_with("Project.bin") {
-                open(bytes);
-            } else if part.ends_with(".xml") || part.ends_with(".rels") {
-                assert!(std::str::from_utf8(&bytes).is_ok(), "{name}: {part}");
+        let parts = parts(package.build());
+        for (part, bytes) in &parts {
+            if part.ends_with(".xml") || part.ends_with(".rels") {
+                assert!(std::str::from_utf8(bytes).is_ok(), "{name}: {part}");
             }
         }
+        // The VBA project part, followed from the workbook's relationship.
+        let rels = text_of(&parts, "xl/_rels/workbook.xml.rels");
+        let marker = r#"relationships/vbaProject" Target=""#;
+        let Some(at) = rels.find(marker) else {
+            assert_eq!(name, "no VBA project", "{name} has no VBA project");
+            continue;
+        };
+        let target = &rels[at + marker.len()..];
+        let target = format!("xl/{}", &target[..target.find('"').unwrap()]);
+        let (_, bytes) = parts
+            .iter()
+            .find(|(part, _)| *part == target)
+            .unwrap_or_else(|| panic!("{name}: the relationship's target {target} is a part"));
+        open(bytes.clone());
     }
 }
 

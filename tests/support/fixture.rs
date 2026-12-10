@@ -288,12 +288,6 @@ pub struct Project {
     purged: bool,
 }
 
-impl Default for Project {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl Project {
     /// A project named `VBAProject` in code page 1252, referencing the VBA
     /// runtime, the host's library, OLE Automation and the shared Office
@@ -313,13 +307,6 @@ impl Project {
             srp: Vec::new(),
             purged: false,
         }
-    }
-
-    /// The project's name, which must be ASCII.
-    pub fn name(mut self, name: &str) -> Self {
-        assert!(name.is_ascii(), "a fixture's project name is ASCII");
-        self.name = name.to_owned();
-        self
     }
 
     /// `PROJECTCODEPAGE`. Module names and sources given as bytes must be in
@@ -508,12 +495,12 @@ impl Project {
         dir.u32(0x004A, 2); // PROJECTCOMPATVERSION
         dir.u32(0x0002, 0x0409); // PROJECTLCID
         dir.u32(0x0014, 0x0409); // PROJECTLCIDINVOKE
-        dir.u16(0x0003, self.code_page);
-        dir.record(0x0004, self.name.as_bytes());
+        dir.u16(0x0003, self.code_page); // PROJECTCODEPAGE
+        dir.record(0x0004, self.name.as_bytes()); // PROJECTNAME
         dir.record(0x0005, b""); // PROJECTDOCSTRING
-        dir.record(0x0040, b"");
+        dir.record(0x0040, b""); // its Unicode copy
         dir.record(0x0006, b""); // PROJECTHELPFILEPATH
-        dir.record(0x003D, b"");
+        dir.record(0x003D, b""); // the second help file path
         dir.u32(0x0007, 0); // PROJECTHELPCONTEXT
         dir.u32(0x0008, 0); // PROJECTLIBFLAGS
         // PROJECTVERSION: a Size of 4 that leaves out the last two bytes.
@@ -522,11 +509,11 @@ impl Project {
         dir.bytes.extend(1_u32.to_le_bytes());
         dir.bytes.extend(0_u16.to_le_bytes());
         dir.record(0x000C, b""); // PROJECTCONSTANTS
-        dir.record(0x003C, b"");
+        dir.record(0x003C, b""); // its Unicode copy
 
         for reference in &self.references {
             dir.record(0x0016, reference.name.as_bytes()); // REFERENCENAME
-            dir.record(0x003E, &utf16(&reference.name));
+            dir.record(0x003E, &utf16(&reference.name)); // its Unicode copy
             match &reference.record {
                 ReferenceRecord::Registered { libid } => {
                     dir.record(0x000D, &libid_then_reserved(libid));
@@ -557,9 +544,9 @@ impl Project {
                 dir.record(0x0047, &utf16(&module.name));
             }
             dir.record(0x001A, &module.mbcs()); // MODULESTREAMNAME
-            dir.record(0x0032, &utf16(&module.name));
+            dir.record(0x0032, &utf16(&module.name)); // its Unicode copy
             dir.record(0x001C, b""); // MODULEDOCSTRING
-            dir.record(0x0048, b"");
+            dir.record(0x0048, b""); // its Unicode copy
             dir.u32(0x0031, self.p_code_of(module) as u32); // MODULEOFFSET
             dir.u32(0x001E, 0); // MODULEHELPCONTEXT
             dir.u16(0x002C, 0xFFFF); // MODULECOOKIE
@@ -656,7 +643,7 @@ pub const VBA_PROJECT_PART: &str = "xl/vbaProject.bin";
 #[derive(Debug, Clone)]
 pub struct Package {
     vba_project: Option<Vec<u8>>,
-    part: String,
+    vba_project_part: String,
     signed: bool,
     extra: Vec<(String, Vec<u8>)>,
 }
@@ -666,7 +653,7 @@ impl Package {
     pub fn new(vba_project: Vec<u8>) -> Self {
         Self {
             vba_project: Some(vba_project),
-            part: VBA_PROJECT_PART.to_owned(),
+            vba_project_part: VBA_PROJECT_PART.to_owned(),
             signed: false,
             extra: Vec::new(),
         }
@@ -686,7 +673,7 @@ impl Package {
             part.starts_with("xl/"),
             "the VBA project part sits under xl/"
         );
-        self.part = part.to_owned();
+        self.vba_project_part = part.to_owned();
         self
     }
 
@@ -707,7 +694,7 @@ impl Package {
 
     /// The bytes of the zip container.
     pub fn build(&self) -> Vec<u8> {
-        let (folder, file) = self.part.rsplit_once('/').unwrap();
+        let (folder, file) = self.vba_project_part.rsplit_once('/').unwrap();
         let signature = format!("{folder}/vbaProjectSignature.bin");
 
         let mut content_types = String::from(
@@ -723,14 +710,14 @@ impl Package {
         if let Some(vba_project) = &self.vba_project {
             content_types.push_str(&format!(
                 r#"<Override PartName="/{}" ContentType="application/vnd.ms-office.vbaProject"/>"#,
-                self.part
+                self.vba_project_part
             ));
             workbook_rels.push(relationship(
                 "rId2",
                 "http://schemas.microsoft.com/office/2006/relationships/vbaProject",
-                self.part.strip_prefix("xl/").unwrap(),
+                self.vba_project_part.strip_prefix("xl/").unwrap(),
             ));
-            parts.push((self.part.clone(), vba_project.clone()));
+            parts.push((self.vba_project_part.clone(), vba_project.clone()));
             if self.signed {
                 content_types.push_str(&format!(
                     r#"<Override PartName="/{signature}" ContentType="application/vnd.ms-office.vbaProjectSignature"/>"#
@@ -798,7 +785,7 @@ fn relationships(each: &[String]) -> String {
 
 /// One of each kind of VBA project the builder makes, by name: what a test
 /// that must hold for every fixture, such as reopening each under strict
-/// validation or checking that none carries identity, goes through.
+/// validation, or #15's check that none carries identity, goes through.
 pub fn projects() -> Vec<(&'static str, Project)> {
     let plain = Project::new()
         .module(Module::document("ThisWorkbook"))
@@ -845,13 +832,12 @@ pub fn projects() -> Vec<(&'static str, Project)> {
                 .srp_streams(&[40, 5000])
                 .module(Module::procedural("Long").source(&long_source).p_code(5000)),
         ),
-        ("purged", {
-            let mut purged = plain.purged();
-            purged
-                .modules
-                .push(Module::procedural("Long").source(&long_source));
-            purged
-        }),
+        (
+            "purged",
+            plain
+                .purged()
+                .module(Module::procedural("Long").source(&long_source)),
+        ),
         ("no modules", Project::new()),
     ]
 }

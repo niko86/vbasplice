@@ -24,11 +24,13 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 
 [features]
-# Test-only. It exposes the crate-private compressor to the fixture builder in
+# Test-only, and not part of the crate's interface. It exposes the
+# crate-private compressor to the fixture builder in
 # `tests/support/fixture.rs`, and nothing else. Only the dev-dependency on this
-# crate below switches it on, so `cargo build` and `cargo install` never see
-# it, and the compressor stays private until Excel has been seen to accept
-# what it writes.
+# crate below switches it on, so an ordinary `cargo build` or `cargo install`
+# never sees it. Anything that turns it on by hand (`--all-features`, or
+# another crate naming it) gets a compressor Excel has not yet been seen to
+# accept, behind a name that says it is for fixtures.
 fixtures = []
 
 [dev-dependencies]
