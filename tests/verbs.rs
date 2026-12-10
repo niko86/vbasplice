@@ -205,3 +205,22 @@ fn get_a_module_there_is_not_is_not_found() {
         assert!(err.message().contains("Module9"), "{}", err.message());
     }
 }
+
+#[test]
+fn modules_and_get_warn_when_the_code_page_is_assumed() {
+    let bytes = Project::new()
+        .code_page(0)
+        .module(Module::procedural("Module1").source("Sub A()\r\nEnd Sub\r\n"))
+        .build();
+
+    for rendered in [modules(&bytes, TSV), get(&bytes, "Module1", false, JSON)] {
+        assert!(
+            rendered.stderr.starts_with("warning: ")
+                && rendered.stderr.contains("reads it as 1252"),
+            "{}",
+            rendered.stderr
+        );
+        assert_eq!(rendered.exit, 0);
+    }
+    assert_eq!(modules(&project().build(), TSV).stderr, "");
+}

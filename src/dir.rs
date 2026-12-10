@@ -16,6 +16,8 @@ use crate::compression::decompress;
 use crate::error::{Error, RESAVE, Result};
 use crate::open::VbaProject;
 
+/// `PROJECTLCID`.
+const LCID: u16 = 0x0002;
 /// `PROJECTCODEPAGE`.
 const CODE_PAGE: u16 = 0x0003;
 /// `PROJECTNAME`.
@@ -66,8 +68,12 @@ const MODULE_TERMINATOR: u16 = 0x002B;
 pub(crate) struct Dir {
     /// `PROJECTNAME`, in the code page.
     pub name: Vec<u8>,
-    /// `PROJECTCODEPAGE`: the code page of every MBCS string in the project.
+    /// `PROJECTCODEPAGE`: the code page of every MBCS string in the project,
+    /// or 0 for the code page of whichever machine saved it.
     pub code_page: u16,
+    /// `PROJECTLCID`: the locale of the machine that saved it, if `dir`
+    /// says.
+    pub lcid: Option<u32>,
     /// The references, in the order `dir` gives them.
     pub references: Vec<DirReference>,
     /// The modules, in the order `dir` gives them.
@@ -172,12 +178,14 @@ impl VbaProject {
 fn parse(bytes: &[u8]) -> Result<Dir> {
     let mut records = Records { bytes, at: 0 };
     let mut code_page = None;
+    let mut lcid = None;
     let mut name = None;
     let mut references = References::default();
     let count = loop {
         let record = records.next()?;
         match record.id {
             CODE_PAGE => code_page = Some(u16_of(&record)?),
+            LCID => lcid = Some(u32_of(&record)?),
             PROJECT_NAME => name = Some(record.data.to_vec()),
             MODULES => break u16_of(&record)?,
             TERMINATOR => return Err(malformed("it ends before PROJECTMODULES")),
@@ -202,6 +210,7 @@ fn parse(bytes: &[u8]) -> Result<Dir> {
     Ok(Dir {
         name,
         code_page,
+        lcid,
         references: references.all,
         modules,
     })

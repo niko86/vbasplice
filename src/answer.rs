@@ -12,6 +12,7 @@
 
 use serde::Serialize;
 
+use crate::code_page::AssumedCodePage;
 use crate::error::{Error, Result};
 use crate::help::Topic;
 use crate::modules::Modules;
@@ -212,7 +213,8 @@ pub fn modules(opened: Opened) -> Result<Answer> {
             ]
         })
         .collect();
-    Answer::rows(ModuleList { modules: list }, MODULE_HEADERS, rows)
+    let answer = Answer::rows(ModuleList { modules: list }, MODULE_HEADERS, rows)?;
+    Ok(warn_of_assumed(answer, modules.assumed_code_page()))
 }
 
 /// The payload of `get --json`.
@@ -253,6 +255,7 @@ pub fn get(opened: Opened, name: &str, raw: bool) -> Result<Answer> {
             Answer::bytes(payload, text)?
         }
     };
+    let answer = warn_of_assumed(answer, modules.assumed_code_page());
     Ok(match replaced {
         true => answer.warn(format!(
             "some bytes of the module {}'s source do not decode from the project's \
@@ -278,6 +281,7 @@ struct ProjectInfo {
 struct InfoFields {
     name: String,
     code_page: u16,
+    assumed_code_page: Option<u16>,
     module_count: usize,
     vba_project_version: u16,
     srp_stream_count: usize,
@@ -322,6 +326,7 @@ pub fn info(opened: Opened, paths: bool) -> Result<Answer> {
     let fields = InfoFields {
         name: info.name,
         code_page: info.code_page,
+        assumed_code_page: info.assumed_code_page.map(|assumed| assumed.code_page),
         module_count: info.module_count,
         vba_project_version: info.vba_project_version,
         srp_stream_count: info.srp_stream_count,
@@ -346,7 +351,13 @@ pub fn info(opened: Opened, paths: bool) -> Result<Answer> {
     };
     let mut rows = vec![
         row("name", fields.name.clone()),
-        row("code page", fields.code_page.to_string()),
+        row(
+            "code page",
+            match fields.assumed_code_page {
+                Some(assumed) => format!("{}, read as {assumed}", fields.code_page),
+                None => fields.code_page.to_string(),
+            },
+        ),
         row("modules", fields.module_count.to_string()),
         row(
             "_VBA_PROJECT version",
@@ -372,13 +383,23 @@ pub fn info(opened: Opened, paths: bool) -> Result<Answer> {
         let value: Vec<&str> = parts.into_iter().flatten().map(String::as_str).collect();
         row("reference", value.join(" "))
     }));
-    Answer::rows(
+    let answer = Answer::rows(
         ProjectInfo {
             vba_project: Some(fields),
         },
         INFO_HEADERS,
         rows,
-    )
+    )?;
+    Ok(warn_of_assumed(answer, info.assumed_code_page))
+}
+
+/// `answer`, warning of the code page chosen for a project that records
+/// none, if one was.
+fn warn_of_assumed(answer: Answer, assumed: Option<AssumedCodePage>) -> Answer {
+    match assumed {
+        Some(assumed) => answer.warn(assumed.to_string()),
+        None => answer,
+    }
 }
 
 fn row(field: &str, value: String) -> Vec<String> {

@@ -8,6 +8,10 @@ Early days: what the tool covers is being settled in the issues. So far it reads
 - **`vbasplice info FILE`** reports on the VBA project as a whole: its name, code page and module count; the `_VBA_PROJECT` version, how many `__SRP_*` streams it holds and whether it carries p-code (a purged project carries none); whether it is locked for viewing and whether it has a password; which signature parts its package holds; and its references, by GUID and version. Reference paths are hidden unless `--paths` asks for them, because a path can name a user and a machine. A package with no VBA project answers `vba_project: null`.
 - **`vbasplice get FILE MODULE`** prints a module's source as UTF-8, with its line endings as stored. The module is matched by its Unicode name, without regard to case. Bytes that do not decode from the project's code page are printed as U+FFFD, with a warning on stderr. `--raw` writes the decompressed source exactly as it is stored instead.
 
+### Code page 0
+
+A VBA project's text is stored in a code page, which the project records. Some record 0, which means whatever the code page was on the machine that saved them. vbasplice reads those in the code page of the project's locale. It checks that choice against the names the project also stores in Unicode, and uses whichever Windows code page reproduces them. It always warns on stderr, saying which code page it chose and how sure it is, and `info --json` gives it as `assumed_code_page`.
+
 ## The contract
 
 Every command speaks the same contract as xlsplice's.

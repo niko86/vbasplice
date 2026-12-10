@@ -15,8 +15,9 @@
 
 use std::borrow::Cow;
 
-use encoding_rs::{Encoding, UTF_16BE, UTF_16LE};
+use encoding_rs::Encoding;
 
+use crate::code_page::{self, AssumedCodePage};
 use crate::compression::decompress;
 use crate::dir::DirModule;
 use crate::error::{Error, RESAVE, Result};
@@ -96,6 +97,7 @@ impl Module {
 pub struct Modules {
     modules: Vec<Module>,
     encoding: &'static Encoding,
+    assumed: Option<AssumedCodePage>,
 }
 
 impl Modules {
@@ -104,7 +106,14 @@ impl Modules {
         Modules {
             modules: Vec::new(),
             encoding: encoding_rs::WINDOWS_1252,
+            assumed: None,
         }
+    }
+
+    /// The code page the project is read in, where it records none and
+    /// vbasplice had to choose one.
+    pub fn assumed_code_page(&self) -> Option<AssumedCodePage> {
+        self.assumed
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Module> {
@@ -173,14 +182,19 @@ impl VbaProject {
     /// The project's modules, in `dir` order.
     pub fn modules(&mut self) -> Result<Modules> {
         let dir = self.dir()?;
-        let encoding = encoding(dir.code_page)?;
+        let code_page = code_page::resolve(&dir)?;
+        let encoding = code_page.encoding;
         let declared = declared(&self.required("PROJECT")?);
         let modules = dir
             .modules
             .iter()
             .map(|module| self.module(module, encoding, &declared))
             .collect::<Result<_>>()?;
-        Ok(Modules { modules, encoding })
+        Ok(Modules {
+            modules,
+            encoding,
+            assumed: code_page.assumed,
+        })
     }
 
     /// A module's source, decompressed from its stream past its p-code, and
@@ -314,20 +328,6 @@ fn module_type(module: &DirModule, name: &str, declared: &[Declaration]) -> Resu
             module_type.as_str()
         ))),
     }
-}
-
-/// The encoding of a code page, if `encoding_rs` has one that can hold the
-/// MBCS strings of a VBA project, which UTF-16 cannot.
-pub(crate) fn encoding(code_page: u16) -> Result<&'static Encoding> {
-    codepage::to_encoding_no_replacement(code_page)
-        .filter(|&encoding| encoding != UTF_16LE && encoding != UTF_16BE)
-        .ok_or_else(|| {
-            Error::refused(format!(
-                "the VBA project is in code page {code_page}, which vbasplice cannot \
-                 decode; save it from an Office whose language uses a code page \
-                 vbasplice supports, such as 1252, and read that"
-            ))
-        })
 }
 
 /// `bytes`, in the code page, as text. A byte that does not decode becomes
