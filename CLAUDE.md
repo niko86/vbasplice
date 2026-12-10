@@ -12,7 +12,7 @@ The five default triage labels, unchanged: `needs-triage`, `needs-info`, `ready-
 
 ### Domain docs
 
-Single-context: one `CONTEXT.md` at the repo root plus `docs/adr/`, both created when the first term or decision is settled. See `docs/agents/domain.md`.
+Single-context: one `GLOSSARY.md` at the repo root plus `docs/adr/`, both created when the first term or decision is settled. See `docs/agents/domain.md`.
 
 ## Constraints
 
@@ -22,7 +22,7 @@ Single-context: one `CONTEXT.md` at the repo root plus `docs/adr/`, both created
 - **Primary sources are the Microsoft Open Specifications**: [MS-OVBA] for the VBA project and its compression, and [MS-CFB] for the container. Other readers (oletools, for one) may be consulted for behaviour, under their licences, and their code is not copied. Licence-sensitive material such as decompiled code is never opened. Never run anything against a production system.
 - **CI is one Linux `cargo test` job on push and pull request.** While the repository is private its Actions minutes are metered, and the suite needs no more than that job anyway. Release builds run only when someone starts them by hand, and nothing is scheduled.
 - **Commits carry only the GitHub noreply identity** (`287100+niko86@users.noreply.github.com`), never a personal address.
-- Read `CONTEXT.md` for vocabulary and `docs/adr/` for decisions before designing anything. The feasibility research of 2026-12-10 is in `docs/research/`.
+- Read `GLOSSARY.md` for vocabulary and `docs/adr/` for decisions before designing anything. The feasibility research of 2026-12-10 is in `docs/research/`.
 
 ## Before the repository is made public
 
