@@ -1,0 +1,66 @@
+//! The command line: clap's definitions, and the one question that must be
+//! answered before clap runs.
+
+use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
+use clap::{Parser, Subcommand};
+
+use vbasplice::help::Topic;
+
+/// Reads the VBA project inside an Office package.
+#[derive(Debug, Parser)]
+// clap offers a `help` subcommand of its own that prints another subcommand's
+// help. This one takes a topic instead, because what a caller reading the
+// tool for the first time is missing is not a verb's flags, which `--help`
+// has, but what everything that comes back means.
+#[command(name = "vbasplice", version, about, long_about = None)]
+#[command(disable_help_subcommand = true)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Command,
+
+    /// Write one JSON envelope on stdout instead of human-readable text. Does
+    /// not apply to `--help` or `--version`, which stay text; use the
+    /// `version` verb for a version in the envelope.
+    #[arg(long, global = true)]
+    pub json: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Explain part of the contract at length: what the JSON envelope
+    /// carries, or what the exit codes mean.
+    #[command(after_help = "Example:\n  vbasplice help exit-codes")]
+    Help {
+        /// What to explain.
+        #[arg(value_name = "TOPIC", value_parser = topic())]
+        topic: Topic,
+    },
+
+    /// Print the version of vbasplice.
+    #[command(after_help = "Example:\n  vbasplice version --json")]
+    Version,
+}
+
+/// What `help` accepts: the topics the library carries, under the names and
+/// descriptions it gives them, so the help lists them without this module
+/// keeping its own copy.
+fn topic() -> impl TypedValueParser<Value = Topic> {
+    PossibleValuesParser::new(
+        Topic::ALL.map(|topic| PossibleValue::new(topic.as_str()).help(topic.description())),
+    )
+    .map(|name| Topic::named(&name).expect("clap offers only the names it was given"))
+}
+
+/// Whether `--json` appears in `argv` as a flag.
+///
+/// clap cannot answer this, because a usage error means clap never finished
+/// parsing, and a panic may happen before it starts; where clap does finish,
+/// its own answer is the one used. Everything after `--` is an operand, not a
+/// flag, so the scan stops there, and `--json=...` counts, because that is
+/// how clap lexes a long flag even when it goes on to reject the value.
+pub fn json_requested(argv: &[String]) -> bool {
+    argv.iter()
+        .skip(1)
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "--json" || arg.starts_with("--json="))
+}

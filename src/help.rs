@@ -1,0 +1,126 @@
+//! The help topics: the parts of the contract too long to sit in a flag's
+//! description.
+//!
+//! `--help` says what a verb takes. These say what everything that comes back
+//! means. The exit-code table is built from [`ErrorCode::ALL`] rather than
+//! transcribed beside it, so adding a code changes the topic in the same
+//! commit.
+
+use crate::envelope::SCHEMA_VERSION;
+use crate::error::{EXIT_SUCCESS, ErrorCode};
+
+/// A subject the `help` verb can explain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Topic {
+    /// The JSON envelope: what every `--json` answer carries, and what may
+    /// change about it.
+    Json,
+    /// The frozen exit-code table.
+    ExitCodes,
+}
+
+impl Topic {
+    /// Every topic, in the order they are offered.
+    pub const ALL: [Topic; 2] = [Topic::Json, Topic::ExitCodes];
+
+    /// The topic as it is asked for on the command line.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Topic::Json => "json",
+            Topic::ExitCodes => "exit-codes",
+        }
+    }
+
+    /// One line saying what the topic covers, for the verb's own help.
+    pub fn description(self) -> &'static str {
+        match self {
+            Topic::Json => "The JSON envelope, and what may change about it",
+            Topic::ExitCodes => "The frozen exit-code table",
+        }
+    }
+
+    /// The topic asked for by name, or `None` for a name there is no topic
+    /// for.
+    pub fn named(name: &str) -> Option<Topic> {
+        Topic::ALL.into_iter().find(|topic| topic.as_str() == name)
+    }
+
+    /// The whole of what the topic says.
+    pub fn text(self) -> String {
+        match self {
+            Topic::Json => json(),
+            Topic::ExitCodes => exit_codes(),
+        }
+    }
+}
+
+/// The envelope and the policy that governs it.
+fn json() -> String {
+    format!(
+        "THE JSON ENVELOPE
+
+Every command given --json writes exactly one JSON document to stdout and
+nothing else: diagnostics go to stderr, and a failure goes into the envelope
+rather than beside it. The exit code is the same with --json as without it.
+
+An envelope that succeeded:
+
+  {{\"ok\":true,\"schema_version\":{SCHEMA_VERSION}, ...the verb's own fields... }}
+
+An envelope that failed:
+
+  {{\"ok\":false,\"schema_version\":{SCHEMA_VERSION},\"error\":{{\"code\":\"not_found\",\"message\":\"...\"}}}}
+
+  ok              true or false. Read this, not the presence of a field.
+  schema_version  {SCHEMA_VERSION}. Bumped only if a field is removed or retyped.
+  error           Present only on failure. Never present on success.
+
+The JSON is compact on one line when stdout is a pipe, and indented when it
+is a terminal.
+
+WHAT MAY CHANGE
+
+The envelope is the stable interface. The text a command writes without
+--json is not, and may be laid out differently from one version to the next.
+Changes to the envelope are additive, so a consumer must:
+
+  - ignore a field it does not recognise;
+  - ignore an error.code it does not recognise, and fall back on the exit code;
+  - not depend on the order of an object's fields.
+
+A field that does not apply is null rather than absent, so every member of a
+list carries the keys the others carry.
+"
+    )
+}
+
+/// The frozen table, built from the codes themselves.
+fn exit_codes() -> String {
+    let rows = ErrorCode::ALL
+        .map(|code| {
+            format!(
+                "  {:<5}{:<13}{}",
+                code.exit_code(),
+                code.as_str(),
+                code.meaning()
+            )
+        })
+        .join("\n");
+    format!(
+        "EXIT CODES
+
+  {EXIT_SUCCESS:<5}{:<13}The command succeeded.
+{rows}
+
+The error.code in the JSON envelope is the name in the second column, so a
+caller may read either. A failure says what went wrong in error.message, or
+on stderr without --json; the code says only which kind of failure it was.
+
+The table is frozen. Codes may be added, never removed and never renumbered,
+so a consumer must tolerate a code it does not recognise: treat any non-zero
+code it does not know as a failure, and read error.message for what went
+wrong.
+",
+        "—",
+    )
+}

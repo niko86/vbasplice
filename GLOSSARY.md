@@ -63,7 +63,7 @@ _Avoid_: strip, clean
 ### The contract
 
 **Answer**:
-What a verb comes back with: one result in two shapes, the JSON envelope's payload and the same facts as rows under column headers.
+What a verb comes back with: one result in two shapes, the JSON envelope's payload and the same facts as rows under column headers, every row as wide as the headers. An answer that is prose rather than facts, such as a help topic or the version, is that text, the same on a terminal and in a pipe.
 _Avoid_: response, output, result
 
 **JSON envelope**:
