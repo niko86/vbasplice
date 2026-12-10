@@ -10,8 +10,8 @@ use std::fmt;
 use sha2::{Digest, Sha256};
 
 use crate::code_page::AssumedCodePage;
+use crate::dir::{DirReference, Target};
 use crate::error::{Error, Result};
-use crate::info;
 use crate::modules::ModuleType;
 use crate::open::VbaProject;
 
@@ -65,6 +65,7 @@ pub struct ModuleFingerprint {
     pub name: String,
     /// Its type, which the fingerprint covers.
     pub module_type: ModuleType,
+    /// Its fingerprint.
     pub fingerprint: Fingerprint,
 }
 
@@ -81,11 +82,18 @@ impl VbaProject {
         for module in modules.iter() {
             let name = module.display_name();
             if module.unicode_name().is_none() && module.name_replaced() {
-                return Err(undecodable(&format!("the module {name}'s name")));
+                return Err(undecodable(
+                    &format!("the module {name}'s name"),
+                    "saving the project from a current Office writes the module's \
+                     Unicode name, which fp1 takes in its place",
+                ));
             }
             let source = modules.decode(&self.source(module)?);
             if source.replaced {
-                return Err(undecodable(&format!("the module {name}'s source")));
+                return Err(undecodable(
+                    &format!("the module {name}'s source"),
+                    "the get verb with --raw shows its bytes as they are stored",
+                ));
             }
             fingerprints.push(ModuleFingerprint {
                 name: name.to_owned(),
@@ -99,7 +107,7 @@ impl VbaProject {
             .references
             .iter()
             .enumerate()
-            .map(|(index, reference)| info::identity(reference, index + 1))
+            .map(|(index, reference)| identity(reference, index + 1))
             .collect::<Result<Vec<_>>>()?;
         let project = project(
             &fingerprints
@@ -119,20 +127,60 @@ impl VbaProject {
     }
 }
 
-/// Why `what` gives no fingerprint.
-fn undecodable(what: &str) -> Error {
+/// Why `what` gives no fingerprint, and what to do about it.
+fn undecodable(what: &str, remedy: &str) -> Error {
     Error::refused(format!(
         "{what} holds bytes that do not decode from the VBA project's code page, so \
          it has no fingerprint: one taken over U+FFFD in their place could match a \
-         different module's; the get verb with --raw shows the bytes as they are stored"
+         different module's; {remedy}"
     ))
 }
 
+/// A reference's GUID and version, as fp1 takes them: read from the bytes of
+/// its libid without decoding the rest of it, so that neither its name nor
+/// its path, which play no part, can stop a fingerprint. A GUID and a version
+/// are ASCII ([MS-OVBA] 2.1.1.8), so one that is not is refused rather than
+/// decoded to U+FFFD. `position` counts the reference from 1, for the
+/// message.
+fn identity(reference: &DirReference, position: usize) -> Result<(Option<String>, Option<String>)> {
+    match &reference.target {
+        Some(Target::Libid(libid)) => {
+            let Some(fields) = libid
+                .strip_prefix(br"*\G")
+                .or_else(|| libid.strip_prefix(br"*\H"))
+            else {
+                return Ok((None, None));
+            };
+            let mut fields = fields.split(|&byte| byte == b'#');
+            let mut next = || match fields.next() {
+                Some(field) if !field.is_ascii() => Err(Error::refused(format!(
+                    "reference {position}'s libid holds a GUID or version that is not \
+                     ASCII, so it has no fingerprint: one taken over U+FFFD in its place \
+                     could match a different reference's; remove the reference under \
+                     Tools, References in the VBA editor, add it again and save the \
+                     project"
+                ))),
+                Some(field) if !field.is_empty() => {
+                    Ok(Some(String::from_utf8_lossy(field).into_owned()))
+                }
+                _ => Ok(None),
+            };
+            Ok((next()?, next()?))
+        }
+        Some(Target::Project { major, minor, .. }) => {
+            Ok((None, Some(format!("{major:x}.{minor:x}"))))
+        }
+        None => Ok((None, None)),
+    }
+}
+
 /// The fingerprint of a module: its name (the Unicode name, or the name
-/// where it has none), its type, and its source as text.
+/// where it has none), its type, and its source as text, decoded from its
+/// stored bytes once their trailing NULs are trimmed.
 ///
-/// The source is normalised as the specification says: trailing NULs are
-/// trimmed, and CRLF and lone CR become LF. Its `Attribute` lines are kept.
+/// CRLF and lone CR in the source become LF, and nothing else is normalised:
+/// its `Attribute` lines are kept, and so is a NUL in the text, which only
+/// the stored bytes are trimmed of.
 pub fn module(name: &str, module_type: ModuleType, source: &str) -> Fingerprint {
     let source = normalise(source);
     let mut input = Input::new(MODULE_TAG);
@@ -186,12 +234,9 @@ fn by_name(name: &str, fingerprint: Fingerprint) -> (Vec<u8>, [u8; 32]) {
     (name.as_bytes().to_vec(), fingerprint.0)
 }
 
-/// A source with its trailing NULs trimmed and every line ending LF.
+/// A source with every line ending LF.
 fn normalise(source: &str) -> String {
-    source
-        .trim_end_matches('\0')
-        .replace("\r\n", "\n")
-        .replace('\r', "\n")
+    source.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 /// What is hashed, as it is built.
@@ -217,6 +262,7 @@ impl Input {
         self.0.update((count as u64).to_le_bytes());
     }
 
+    /// The fingerprint of what was put in.
     fn finish(self) -> Fingerprint {
         Fingerprint(self.0.finalize().into())
     }

@@ -158,45 +158,6 @@ fn reference(reference: &DirReference, encoding: &'static Encoding) -> Result<Re
     })
 }
 
-/// A reference's GUID and version, as fingerprint scheme fp1 takes them:
-/// read from the bytes of its libid without decoding the rest of it, so that
-/// neither its name nor its path, which play no part, can stop a
-/// fingerprint. A GUID and a version are ASCII ([MS-OVBA] 2.1.1.8), so one
-/// that is not is refused rather than decoded to U+FFFD. `position` counts
-/// the reference from 1, for the message.
-pub(crate) fn identity(
-    reference: &DirReference,
-    position: usize,
-) -> Result<(Option<String>, Option<String>)> {
-    match &reference.target {
-        Some(Target::Libid(libid)) => {
-            let Some(fields) = libid
-                .strip_prefix(br"*\G")
-                .or_else(|| libid.strip_prefix(br"*\H"))
-            else {
-                return Ok((None, None));
-            };
-            let mut fields = fields.split(|&byte| byte == b'#');
-            let mut next = || match fields.next() {
-                Some(field) if !field.is_ascii() => Err(Error::refused(format!(
-                    "reference {position}'s libid holds a GUID or version that is not \
-                     ASCII, so it has no fingerprint: one taken over U+FFFD in its place \
-                     could match a different reference's; {RESAVE}"
-                ))),
-                Some(field) if !field.is_empty() => {
-                    Ok(Some(String::from_utf8_lossy(field).into_owned()))
-                }
-                _ => Ok(None),
-            };
-            Ok((next()?, next()?))
-        }
-        Some(Target::Project { major, minor, .. }) => {
-            Ok((None, Some(format!("{major:x}.{minor:x}"))))
-        }
-        None => Ok((None, None)),
-    }
-}
-
 /// The GUID, version and path of a library's libid, which is
 /// `*\G{GUID}#major.minor#lcid#path#description` (`*\H` on a Mac).
 fn libid_fields(libid: &str) -> (Option<String>, Option<String>, Option<String>) {

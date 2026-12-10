@@ -30,7 +30,7 @@ These play no part in either fingerprint, because they vary between saves of the
 - line endings, and the NUL padding a raw last chunk leaves after a source;
 - anything outside the VBA project, such as the package's `docProps` or its signatures.
 
-## Encoding
+## Fields and counts
 
 Every input is a sequence of **fields** and **counts**:
 

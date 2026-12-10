@@ -39,12 +39,14 @@ fn line_endings_do_not_move_a_module_fingerprint() {
 }
 
 #[test]
-fn trailing_nuls_do_not_move_a_module_fingerprint() {
-    let padded = format!("{MODULE1_SOURCE}\0\0\0");
+fn a_nul_in_the_text_is_source() {
+    // Trailing NULs are trimmed from the stored bytes, before they are
+    // decoded; a NUL the text holds is source like any other character.
+    let text = format!("{MODULE1_SOURCE}\0");
 
-    let fingerprint = fingerprint::module("Module1", ModuleType::Procedural, &padded);
+    let fingerprint = fingerprint::module("Module1", ModuleType::Procedural, &text);
 
-    assert_eq!(fingerprint.to_string(), MODULE1);
+    assert_ne!(fingerprint.to_string(), MODULE1);
 }
 
 #[test]
@@ -54,6 +56,8 @@ fn source_name_and_type_each_move_a_module_fingerprint() {
         fingerprint::module("Module2", ModuleType::Procedural, MODULE1_SOURCE),
         fingerprint::module("module1", ModuleType::Procedural, MODULE1_SOURCE),
         fingerprint::module("Module1", ModuleType::Class, MODULE1_SOURCE),
+        fingerprint::module("Module1", ModuleType::Document, MODULE1_SOURCE),
+        fingerprint::module("Module1", ModuleType::Designer, MODULE1_SOURCE),
         // A blank line is source, not a line ending.
         fingerprint::module(
             "Module1",
@@ -64,6 +68,16 @@ fn source_name_and_type_each_move_a_module_fingerprint() {
 
     for fingerprint in moved {
         assert_ne!(fingerprint.to_string(), MODULE1);
+    }
+    let types = [
+        ModuleType::Procedural,
+        ModuleType::Class,
+        ModuleType::Document,
+        ModuleType::Designer,
+    ]
+    .map(|module_type| fingerprint::module("Module1", module_type, MODULE1_SOURCE));
+    for (at, fingerprint) in types.iter().enumerate() {
+        assert!(!types[..at].contains(fingerprint), "{fingerprint}");
     }
 }
 
@@ -169,6 +183,55 @@ fn line_endings_and_padding_as_stored_do_not_move_a_fingerprint() {
         );
         assert_eq!(fingerprints.project.to_string(), PROJECT, "{stored:?}");
     }
+}
+
+#[test]
+fn trailing_nul_bytes_are_trimmed_before_the_source_is_decoded() {
+    // In ISO-2022-JP the NUL is followed by an escape back to ASCII, so the
+    // bytes do not end in NUL but the text they decode to does. The NUL is
+    // kept, as the specification's order of steps says.
+    let project = Project::new()
+        .code_page(50220)
+        .module(
+            Module::procedural("Module1")
+                .source_bytes(format!("{MODULE1_SOURCE}\0\x1b(B\0\0").as_bytes()),
+        )
+        .references(vec![]);
+
+    let fingerprints = fingerprints(&project.build());
+
+    assert_ne!(fingerprints.modules[0].fingerprint.to_string(), MODULE1);
+    assert_eq!(
+        fingerprints.modules[0].fingerprint,
+        fingerprint::module(
+            "Module1",
+            ModuleType::Procedural,
+            &format!("{MODULE1_SOURCE}\0")
+        )
+    );
+}
+
+#[test]
+fn a_control_reference_is_taken_by_its_original_libid() {
+    let project = example().references(vec![
+        Reference::vba(),
+        shared(r"*\CC:\Fixture\Projects\Shared.xlam", 26, 2),
+        Reference::forms(),
+    ]);
+
+    let fingerprints = fingerprints(&project.build());
+
+    assert_eq!(
+        fingerprints.project,
+        fingerprint::project(
+            &[("Module1", module1()), ("Class1", class1())],
+            &[
+                (Some(VBA_GUID), Some("4.2")),
+                (None, Some("1a.2")),
+                (Some("{0D452EE1-E08F-101A-852E-02608C4D0BB4}"), Some("2.0")),
+            ],
+        )
+    );
 }
 
 #[test]
@@ -349,4 +412,37 @@ fn the_specifications_code_page_table_is_the_one_sources_are_decoded_through() {
         .collect();
 
     assert_eq!(code_page_table(&spec), decoded);
+}
+
+#[test]
+fn a_project_in_each_code_page_of_the_table_has_fingerprints_and_one_in_no_other_is_refused() {
+    let spec = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/fingerprint.md"))
+        .expect("docs/fingerprint.md");
+    let in_code_page = |code_page: u16| {
+        Project::new()
+            .code_page(code_page)
+            .module(Module::procedural("Module1").source(MODULE1_SOURCE))
+            .references(vec![])
+    };
+
+    for (code_page, _) in code_page_table(&spec) {
+        let fingerprints = fingerprints(&in_code_page(code_page).build());
+
+        assert_eq!(
+            fingerprints.modules[0].fingerprint.to_string(),
+            MODULE1,
+            "code page {code_page}"
+        );
+    }
+    // UTF-16, which the codepage crate maps but a VBA project cannot be in,
+    // and code pages it does not map.
+    for code_page in [1200, 1201, 437, 65000] {
+        let error = refusal(in_code_page(code_page));
+
+        assert_eq!(
+            error.code(),
+            vbasplice::ErrorCode::Refused,
+            "code page {code_page}"
+        );
+    }
 }
