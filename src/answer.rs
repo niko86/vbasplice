@@ -220,6 +220,10 @@ pub fn modules(opened: Opened) -> Result<Answer> {
 struct ModuleSource {
     module: String,
     source: String,
+    /// Whether any bytes of the source did not decode, and are U+FFFD in
+    /// `source`: what the warning on stderr says, where a caller reading
+    /// only stdout sees it.
+    replaced: bool,
 }
 
 /// What `get` answers: the source of the module named `name`, matched by its
@@ -245,6 +249,7 @@ pub fn get(opened: Opened, name: &str, raw: bool) -> Result<Answer> {
     let payload = ModuleSource {
         module: module.display_name().to_owned(),
         source: source.text,
+        replaced: source.replaced,
     };
     let answer = match raw {
         true => Answer::bytes(payload, bytes)?,

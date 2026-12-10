@@ -133,6 +133,7 @@ fn get_under_json_gives_the_module_and_its_source() {
             "schema_version": 1,
             "module": "Συνάρτηση",
             "source": "Sub A()\r\nEnd Sub\r\n",
+            "replaced": false,
         })
     );
 }
@@ -160,6 +161,15 @@ fn undecodable() -> Vec<u8> {
         .code_page(65001)
         .module(Module::procedural("Module1").source_bytes(b"' a\xFFb\r\n\0"))
         .build()
+}
+
+#[test]
+fn get_under_json_says_when_bytes_did_not_decode() {
+    let rendered = get(&undecodable(), "Module1", false, JSON);
+    let json: serde_json::Value = serde_json::from_slice(&rendered.stdout).unwrap();
+
+    assert_eq!(json["replaced"], true);
+    assert_eq!(json["source"], "' a\u{FFFD}b\r\n");
 }
 
 #[test]
