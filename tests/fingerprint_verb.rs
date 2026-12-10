@@ -6,33 +6,13 @@
 
 mod support;
 
-use support::fixture::{Module, Package, Project, Reference};
+use support::fixture::{Module, Package, Project};
+use support::fp1::{CLASS1, MODULE1, PROJECT, example};
 use vbasplice::{ErrorCode, JsonStyle, OutputMode, Rendered, TextStyle, answer, open, render};
 
 const JSON: OutputMode = OutputMode::Json(JsonStyle::Compact);
 const TSV: OutputMode = OutputMode::Text(TextStyle::Tsv);
 const TABLE: OutputMode = OutputMode::Text(TextStyle::Table);
-
-/// `docs/fingerprint.md`'s worked example, as `tests/fingerprint.rs` pins it.
-const MODULE1: &str = "fp1:c1c868f4ccb8165b5fcedad2fa2e8803098dd884b8bbc326ad0f24a160002da2";
-const CLASS1: &str = "fp1:11ecf58c89b8ec2571c0018550486513b014a72f2bb4c1f2e9b73d21efba4dca";
-const PROJECT: &str = "fp1:72eff9452e03e62dd458b42c7cd9fea95d22ec847ea772d59b7883ba9efb7b78";
-
-fn example() -> Project {
-    Project::new()
-        .module(Module::procedural("Module1").source("Option Explicit\r\nSub A()\r\nEnd Sub\r\n"))
-        .module(Module::class("Class1").source("Attribute VB_PredeclaredId = True\r\n"))
-        .references(vec![
-            Reference::vba(),
-            Reference::project(
-                "Shared",
-                r"*\CC:\Fixture\Projects\Shared.xlam",
-                r"*\CShared.xlam",
-                26,
-                2,
-            ),
-        ])
-}
 
 fn fingerprint(bytes: &[u8], mode: OutputMode) -> Rendered {
     render(answer::fingerprint(open(bytes).unwrap()), mode)

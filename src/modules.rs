@@ -52,6 +52,7 @@ impl ModuleType {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Module {
     name: String,
+    name_replaced: bool,
     unicode_name: Option<String>,
     stream_name: String,
     module_type: ModuleType,
@@ -62,6 +63,12 @@ impl Module {
     /// `MODULENAME`, decoded from the code page.
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Whether any bytes of `MODULENAME` did not decode, and are U+FFFD in
+    /// [`name`](Self::name).
+    pub(crate) fn name_replaced(&self) -> bool {
+        self.name_replaced
     }
 
     /// `MODULENAMEUNICODE`, which older writers leave out.
@@ -114,12 +121,6 @@ impl Modules {
     /// vbasplice had to choose one.
     pub fn assumed_code_page(&self) -> Option<AssumedCodePage> {
         self.assumed
-    }
-
-    /// The code page's encoding, which every MBCS string of the project is
-    /// decoded through.
-    pub(crate) fn encoding(&self) -> &'static Encoding {
-        self.encoding
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Module> {
@@ -233,7 +234,8 @@ impl VbaProject {
         encoding: &'static Encoding,
         declared: &[Declaration],
     ) -> Result<Module> {
-        let name = decode(encoding, &module.name).into_owned();
+        let (name, name_replaced) = encoding.decode_without_bom_handling(&module.name);
+        let name = name.into_owned();
         let unicode_name = module
             .name_unicode
             .as_deref()
@@ -256,6 +258,7 @@ impl VbaProject {
             })?;
         Ok(Module {
             name,
+            name_replaced,
             unicode_name,
             stream_name,
             module_type,

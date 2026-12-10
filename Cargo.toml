@@ -36,9 +36,12 @@ zip = { version = "8.6.0", default-features = false, features = [
 roxmltree = "0.21.1"
 # A VBA project's names and sources are in its code page (`PROJECTCODEPAGE`),
 # decoded through `encoding_rs`. `codepage` is its author's table from Windows
-# code page numbers to its encodings, so the mapping is not kept here.
+# code page numbers to its encodings, so the mapping is not kept here. It is
+# pinned exactly because fingerprint scheme fp1 decodes sources through it:
+# `docs/fingerprint.md` copies the table, `tests/fingerprint.rs` holds the two
+# together, and a table that changed would change fingerprints.
 encoding_rs = "0.8.44"
-codepage = "0.1.3"
+codepage = "=0.1.3"
 # The hash of fingerprint scheme fp1 (`docs/fingerprint.md`): SHA-256 and
 # nothing else, so its defaults (`alloc`, and `oid` for ASN.1 identifiers)
 # are left out.

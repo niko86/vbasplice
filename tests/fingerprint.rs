@@ -3,21 +3,20 @@
 //! library seam, `VbaProject::fingerprints`, which reads those fields from a
 //! VBA project.
 //!
-//! The pinned values were computed apart from this crate, from the byte
-//! layout in `docs/fingerprint.md`, so that the code and the specification
-//! are each checked against the other. Every input is built by the fixture
-//! builder; none was saved by Office.
+//! The pinned values are `tests/support/fp1.rs`'s, computed apart from this
+//! crate. Every input is built by the fixture builder; none was saved by
+//! Office.
 
 mod support;
 
 use support::fixture::{Module, Project, Reference};
+use support::fp1::{
+    CLASS1, CLASS1_SOURCE, EMPTY_PROJECT, MODULE1, MODULE1_SOURCE, PROJECT, VBA_GUID, example,
+    example_references, shared,
+};
 use vbasplice::fingerprint::{self, Fingerprints};
 use vbasplice::modules::ModuleType;
 use vbasplice::{Opened, open};
-
-/// The worked example of `docs/fingerprint.md`.
-const MODULE1_SOURCE: &str = "Option Explicit\r\nSub A()\r\nEnd Sub\r\n";
-const MODULE1: &str = "fp1:c1c868f4ccb8165b5fcedad2fa2e8803098dd884b8bbc326ad0f24a160002da2";
 
 #[test]
 fn a_module_fingerprint_is_the_pinned_fp1_value() {
@@ -68,14 +67,6 @@ fn source_name_and_type_each_move_a_module_fingerprint() {
     }
 }
 
-const CLASS1_SOURCE: &str = "Attribute VB_PredeclaredId = True\r\n";
-const CLASS1: &str = "fp1:11ecf58c89b8ec2571c0018550486513b014a72f2bb4c1f2e9b73d21efba4dca";
-const VBA_GUID: &str = "{000204EF-0000-0000-C000-000000000046}";
-/// The project of `docs/fingerprint.md`'s worked example: `Module1` and
-/// `Class1`, referencing the VBA runtime 4.2 and a VBA project 1a.2, which
-/// has no GUID.
-const PROJECT: &str = "fp1:72eff9452e03e62dd458b42c7cd9fea95d22ec847ea772d59b7883ba9efb7b78";
-
 fn module1() -> fingerprint::Fingerprint {
     fingerprint::module("Module1", ModuleType::Procedural, MODULE1_SOURCE)
 }
@@ -94,22 +85,6 @@ fn a_project_fingerprint_is_the_pinned_fp1_value() {
     );
 
     assert_eq!(fingerprint.to_string(), PROJECT);
-}
-
-/// The worked example as a VBA project.
-fn example() -> Project {
-    Project::new()
-        .module(Module::procedural("Module1").source(MODULE1_SOURCE))
-        .module(Module::class("Class1").source(CLASS1_SOURCE))
-        .references(vec![
-            Reference::vba(),
-            shared(r"*\CC:\Fixture\Projects\Shared.xlam", 26, 2),
-        ])
-}
-
-/// A reference to another VBA project, which has no GUID.
-fn shared(absolute: &str, major: u32, minor: u16) -> Reference {
-    Reference::project("Shared", absolute, r"*\CShared.xlam", major, minor)
 }
 
 fn fingerprints(bytes: &[u8]) -> Fingerprints {
@@ -196,13 +171,6 @@ fn line_endings_and_padding_as_stored_do_not_move_a_fingerprint() {
     }
 }
 
-fn example_references() -> Vec<Reference> {
-    vec![
-        Reference::vba(),
-        shared(r"*\CC:\Fixture\Projects\Shared.xlam", 26, 2),
-    ]
-}
-
 #[test]
 fn a_modules_source_name_or_type_and_a_references_version_each_move_the_project_fingerprint() {
     let moved = [
@@ -242,10 +210,6 @@ fn a_modules_source_name_or_type_and_a_references_version_each_move_the_project_
         );
     }
 }
-
-/// What `docs/fingerprint.md` gives for a project with no modules and no
-/// references.
-const EMPTY_PROJECT: &str = "fp1:7a2fd6672c410e2bfceb5b8d68284323061ac78d77d99796ea7d261da1b284a1";
 
 #[test]
 fn the_specification_gives_the_values_pinned_here() {
@@ -299,4 +263,90 @@ fn a_name_with_no_unicode_copy_that_does_not_decode_is_refused() {
 
     assert_eq!(error.code(), vbasplice::ErrorCode::Refused);
     assert!(error.message().contains("name"), "{}", error.message());
+}
+
+#[test]
+fn a_name_that_holds_u_fffd_as_text_is_not_refused() {
+    let project = Project::new().code_page(65001).module(
+        Module::procedural("Module1")
+            .mbcs_name("Modul\u{FFFD}".as_bytes())
+            .without_unicode_name(),
+    );
+
+    let fingerprints = fingerprints(&project.build());
+
+    assert_eq!(fingerprints.modules[0].name, "Modul\u{FFFD}");
+}
+
+#[test]
+fn a_reference_guid_that_is_not_ascii_is_refused() {
+    let project = example();
+    let dir = project.decompressed_dir();
+    let at = dir
+        .windows(VBA_GUID.len())
+        .position(|window| window == VBA_GUID.as_bytes())
+        .expect("the VBA runtime's GUID in dir");
+    let mut broken = dir.clone();
+    broken[at + 1] = 0xFF;
+
+    let error = refusal(project.with_dir(broken));
+
+    assert_eq!(error.code(), vbasplice::ErrorCode::Refused);
+    assert!(
+        error.message().contains("reference 1"),
+        "{}",
+        error.message()
+    );
+}
+
+#[test]
+fn a_reference_libid_whose_path_does_not_decode_still_has_a_fingerprint() {
+    let project = example().code_page(65001);
+    let dir = project.decompressed_dir();
+    let path = br"C:\Fixture\Library\vba.dll";
+    let at = dir
+        .windows(path.len())
+        .position(|window| window == path)
+        .expect("the VBA runtime's path in dir");
+    let mut broken = dir.clone();
+    broken[at + 3] = 0xFF;
+
+    let fingerprints = fingerprints(&project.with_dir(broken).build());
+
+    assert_eq!(fingerprints.project.to_string(), PROJECT);
+}
+
+/// The table `docs/fingerprint.md` gives, from Windows code page to the
+/// WHATWG encoding a source in it is decoded as.
+fn code_page_table(spec: &str) -> Vec<(u16, String)> {
+    let start = spec
+        .find("| Code page | Encoding |")
+        .expect("the code page table");
+    spec[start..]
+        .lines()
+        .skip(2)
+        .take_while(|line| line.starts_with('|'))
+        .map(|line| {
+            let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+            (
+                cells[1].parse().unwrap(),
+                cells[2].trim_matches('`').to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn the_specifications_code_page_table_is_the_one_sources_are_decoded_through() {
+    let spec = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/fingerprint.md"))
+        .expect("docs/fingerprint.md");
+    let decoded: Vec<(u16, String)> = (0..=u16::MAX)
+        .filter_map(|code_page| {
+            let encoding = codepage::to_encoding_no_replacement(code_page)?;
+            let utf16 = encoding == encoding_rs::UTF_16LE || encoding == encoding_rs::UTF_16BE;
+            (!utf16).then(|| (code_page, encoding.name().to_owned()))
+        })
+        .collect();
+
+    assert_eq!(code_page_table(&spec), decoded);
 }

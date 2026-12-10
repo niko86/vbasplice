@@ -458,11 +458,11 @@ pub fn fingerprint(opened: Opened) -> Result<Answer> {
                 row.fingerprint.clone(),
             ]
         })
-        .chain(std::iter::once(vec![
-            String::new(),
-            "project".to_owned(),
-            fingerprints.project.to_string(),
-        ]))
+        .chain(
+            list.project_fingerprint
+                .iter()
+                .map(|project| vec![String::new(), "project".to_owned(), project.clone()]),
+        )
         .collect();
     let answer = Answer::rows(list, FINGERPRINT_HEADERS, rows)?;
     Ok(warn_of_assumed(answer, fingerprints.assumed_code_page))

@@ -18,19 +18,19 @@ use crate::open::VbaProject;
 /// The tag every fp1 fingerprint is printed with.
 const SCHEME: &str = "fp1";
 
-/// The first field of a module fingerprint's input.
-const MODULE_DOMAIN: &[u8] = b"fp1 module";
+/// The tag that is the first field of a module fingerprint's input.
+const MODULE_TAG: &[u8] = b"fp1 module";
 
-/// The first field of a project fingerprint's input.
-const PROJECT_DOMAIN: &[u8] = b"fp1 project";
+/// The tag that is the first field of a project fingerprint's input.
+const PROJECT_TAG: &[u8] = b"fp1 project";
 
-/// A fingerprint: a SHA-256 digest, printed as `fp1:` and its 64 lower-case
-/// hex digits.
+/// A fingerprint: the 32 bytes of a SHA-256 hash, printed as `fp1:` and
+/// their 64 lower-case hex digits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Fingerprint([u8; 32]);
 
 impl Fingerprint {
-    /// The digest.
+    /// The 32 bytes of the hash.
     pub fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }
@@ -63,6 +63,7 @@ pub struct Fingerprints {
 pub struct ModuleFingerprint {
     /// Its Unicode name, or its name where it has none.
     pub name: String,
+    /// Its type, which the fingerprint covers.
     pub module_type: ModuleType,
     pub fingerprint: Fingerprint,
 }
@@ -79,7 +80,7 @@ impl VbaProject {
         let mut fingerprints = Vec::new();
         for module in modules.iter() {
             let name = module.display_name();
-            if module.unicode_name().is_none() && name.contains(char::REPLACEMENT_CHARACTER) {
+            if module.unicode_name().is_none() && module.name_replaced() {
                 return Err(undecodable(&format!("the module {name}'s name")));
             }
             let source = modules.decode(&self.source(module)?);
@@ -92,14 +93,13 @@ impl VbaProject {
                 fingerprint: self::module(name, module.module_type(), &source.text),
             });
         }
-        fingerprints.sort_by(|a, b| {
-            (a.name.as_bytes(), a.fingerprint.0).cmp(&(b.name.as_bytes(), b.fingerprint.0))
-        });
+        fingerprints.sort_by_key(|module| by_name(&module.name, module.fingerprint));
         let references = self
             .dir()?
             .references
             .iter()
-            .map(|reference| info::reference(reference, modules.encoding()))
+            .enumerate()
+            .map(|(index, reference)| info::identity(reference, index + 1))
             .collect::<Result<Vec<_>>>()?;
         let project = project(
             &fingerprints
@@ -108,7 +108,7 @@ impl VbaProject {
                 .collect::<Vec<_>>(),
             &references
                 .iter()
-                .map(|reference| (reference.guid.as_deref(), reference.version.as_deref()))
+                .map(|(guid, version)| (guid.as_deref(), version.as_deref()))
                 .collect::<Vec<_>>(),
         );
         Ok(Fingerprints {
@@ -135,7 +135,7 @@ fn undecodable(what: &str) -> Error {
 /// trimmed, and CRLF and lone CR become LF. Its `Attribute` lines are kept.
 pub fn module(name: &str, module_type: ModuleType, source: &str) -> Fingerprint {
     let source = normalise(source);
-    let mut input = Input::new(MODULE_DOMAIN);
+    let mut input = Input::new(MODULE_TAG);
     input.field(name.as_bytes());
     input.field(module_type.as_str().as_bytes());
     input.field(source.as_bytes());
@@ -155,7 +155,7 @@ pub fn project(
     references: &[(Option<&str>, Option<&str>)],
 ) -> Fingerprint {
     let mut modules = modules.to_vec();
-    modules.sort_by(|(a, a_fp), (b, b_fp)| (a.as_bytes(), a_fp.0).cmp(&(b.as_bytes(), b_fp.0)));
+    modules.sort_by_key(|&(name, fingerprint)| by_name(name, fingerprint));
     let mut references: Vec<(String, String)> = references
         .iter()
         .map(|(guid, version)| {
@@ -166,7 +166,7 @@ pub fn project(
         })
         .collect();
     references.sort();
-    let mut input = Input::new(PROJECT_DOMAIN);
+    let mut input = Input::new(PROJECT_TAG);
     input.count(modules.len());
     for (_, fingerprint) in &modules {
         input.field(fingerprint.as_bytes());
@@ -177,6 +177,13 @@ pub fn project(
         input.field(version.as_bytes());
     }
     input.finish()
+}
+
+/// The order modules are taken in: by the bytes of their names, and where
+/// two are the same, which a well-formed project never has, by the bytes of
+/// their fingerprints.
+fn by_name(name: &str, fingerprint: Fingerprint) -> (Vec<u8>, [u8; 32]) {
+    (name.as_bytes().to_vec(), fingerprint.0)
 }
 
 /// A source with its trailing NULs trimmed and every line ending LF.
@@ -191,11 +198,11 @@ fn normalise(source: &str) -> String {
 struct Input(Sha256);
 
 impl Input {
-    /// An input whose first field is `domain`, which keeps one kind of
-    /// input from ever being read as another.
-    fn new(domain: &[u8]) -> Self {
+    /// An input whose first field is `tag`, which keeps one kind of input
+    /// from ever being read as another.
+    fn new(tag: &[u8]) -> Self {
         let mut input = Input(Sha256::new());
-        input.field(domain);
+        input.field(tag);
         input
     }
 
