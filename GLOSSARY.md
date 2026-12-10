@@ -63,7 +63,7 @@ A hash of a module's source, name and type that does not change with whichever O
 _Avoid_: checksum, digest, signature
 
 **Project fingerprint**:
-The fingerprint of a whole VBA project: its modules' fingerprints taken in order of name, together with its references. Where a module or reference sits in the project, and where a machine found a reference, play no part.
+The fingerprint of a whole VBA project: its modules' fingerprints taken in order of name, together with its references' GUIDs and versions. Where a module or reference sits in the project, and where a machine found a reference, play no part.
 _Avoid_: package hash, file hash
 
 ### Writing (not yet built)

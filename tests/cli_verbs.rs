@@ -1,7 +1,7 @@
-//! `modules`, `get` and `info` through the binary: what only a process shows, which
+//! `modules`, `get`, `info` and `fingerprint` through the binary: what only a process shows, which
 //! is how argv reaches the verb, how the file is read, and what the exit code
-//! is. What each verb answers is `tests/verbs.rs`'s and
-//! `tests/info_verb.rs`'s.
+//! is. What each verb answers is `tests/verbs.rs`'s, `tests/info_verb.rs`'s
+//! and `tests/fingerprint_verb.rs`'s.
 
 mod support;
 
@@ -82,7 +82,7 @@ fn a_module_there_is_not_exits_3() {
 fn a_file_there_is_not_is_not_found() {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("no-such-file.xlsm");
 
-    for args in [vec!["modules"], vec!["get"]] {
+    for args in [vec!["modules"], vec!["get"], vec!["fingerprint"]] {
         let mut argv = args.clone();
         argv.push(path.to_str().unwrap());
         if args == ["get"] {
@@ -138,4 +138,30 @@ fn info_of_a_package_with_no_vba_project_succeeds_with_a_null_vba_project() {
 
     assert_eq!(exit_code(&out), 0, "{}", stderr(&out));
     assert_eq!(json(&out)["vba_project"], serde_json::Value::Null);
+}
+
+#[test]
+fn fingerprint_fingerprints_the_file_it_is_given() {
+    let path = file("fingerprint.xlsm", &package());
+
+    let out = run(&["fingerprint", &path, "--json"]);
+
+    assert_eq!(exit_code(&out), 0, "{}", stderr(&out));
+    let modules = json(&out)["modules"].as_array().unwrap().clone();
+    let names: Vec<&str> = modules
+        .iter()
+        .map(|m| m["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Module1", "ThisWorkbook"]);
+    for fingerprint in modules
+        .iter()
+        .map(|m| &m["fingerprint"])
+        .chain([&json(&out)["project_fingerprint"]])
+    {
+        let fingerprint = fingerprint.as_str().unwrap();
+        assert!(
+            fingerprint.starts_with("fp1:") && fingerprint.len() == 68,
+            "{fingerprint}"
+        );
+    }
 }

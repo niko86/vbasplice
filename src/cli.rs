@@ -79,6 +79,16 @@ pub enum Command {
         raw: bool,
     },
 
+    /// Fingerprint each module and the VBA project as a whole, under scheme
+    /// fp1: hashes that do not change with whichever Office last saved the
+    /// package. Modules are listed in order of name.
+    #[command(after_help = "Example:\n  vbasplice fingerprint Book1.xlsm --json")]
+    Fingerprint {
+        /// The package (.xlsm, .xlsb, .docm, .pptm) or VBA project to read.
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+    },
+
     /// Print the version of vbasplice.
     #[command(after_help = "Example:\n  vbasplice version --json")]
     Version,

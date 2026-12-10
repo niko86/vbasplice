@@ -6,8 +6,9 @@
 //! compressed stream of a VBA project is read through ([`compression`]);
 //! [`open()`], which takes the bytes of a package or a VBA project to an
 //! opened VBA project, or to a package's having none; [`modules`], which
-//! lists an opened project's modules and reads their sources; and [`info`],
-//! which reports on an opened project as a whole.
+//! lists an opened project's modules and reads their sources; [`info`],
+//! which reports on an opened project as a whole; and [`fingerprint`], which
+//! hashes its modules and the project under scheme fp1.
 //!
 //! A verb comes back with an [`Answer`], one result in two shapes, or an
 //! [`Error`], whose stable code maps to a frozen exit code. [`render()`] turns
@@ -27,6 +28,7 @@ pub mod crash;
 mod dir;
 pub mod envelope;
 pub mod error;
+pub mod fingerprint;
 pub mod help;
 pub mod info;
 pub mod modules;
