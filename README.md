@@ -5,6 +5,7 @@ Reads the VBA project inside an Office package (`xl/vbaProject.bin` in an `.xlsm
 Early days: what the tool covers is being settled in the issues. So far it reads:
 
 - **`vbasplice modules FILE`** lists the modules of a package's VBA project, or of a VBA project given on its own, in the order the project gives them: name, Unicode name, stream, type (procedural, class, document or designer) and whether it carries p-code. A package with no VBA project lists none.
+- **`vbasplice info FILE`** reports on the VBA project as a whole: its name, code page and module count; the `_VBA_PROJECT` version, how many `__SRP_*` streams it holds and whether it carries p-code (a purged project carries none); whether it is locked for viewing and whether it has a password; which signature parts its package holds; and its references, by GUID and version. Reference paths are hidden unless `--paths` asks for them, because a path can name a user and a machine. A package with no VBA project answers `vba_project: null`.
 - **`vbasplice get FILE MODULE`** prints a module's source as UTF-8, with its line endings as stored. The module is matched by its Unicode name, without regard to case. Bytes that do not decode from the project's code page are printed as U+FFFD, with a warning on stderr. `--raw` writes the decompressed source exactly as it is stored instead.
 
 ## The contract

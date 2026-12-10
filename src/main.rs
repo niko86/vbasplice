@@ -41,6 +41,7 @@ fn main() -> ExitCode {
 fn run(command: Command) -> vbasplice::Result<vbasplice::Answer> {
     match command {
         Command::Help { topic } => answer::topic(topic),
+        Command::Info { file, paths } => answer::info(vbasplice::open(&read(&file)?)?, paths),
         Command::Modules { file } => answer::modules(vbasplice::open(&read(&file)?)?),
         Command::Get { file, module, raw } => {
             answer::get(vbasplice::open(&read(&file)?)?, &module, raw)

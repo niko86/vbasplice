@@ -1,13 +1,14 @@
-//! `modules` and `get` through the binary: what only a process shows, which
+//! `modules`, `get` and `info` through the binary: what only a process shows, which
 //! is how argv reaches the verb, how the file is read, and what the exit code
-//! is. What each verb answers is `tests/verbs.rs`'s.
+//! is. What each verb answers is `tests/verbs.rs`'s and
+//! `tests/info_verb.rs`'s.
 
 mod support;
 
 use std::path::PathBuf;
 
 use support::binary::{exit_code, json, run, stderr, stdout};
-use support::fixture::{Module, Package, Project};
+use support::fixture::{Module, Package, Project, Reference};
 
 /// A fixture written to a file of its own under Cargo's scratch directory for
 /// integration tests, named for the test that wrote it.
@@ -101,4 +102,40 @@ fn a_file_that_is_neither_is_unreadable() {
     let out = run(&["modules", &path]);
 
     assert_eq!(exit_code(&out), 5);
+}
+
+#[test]
+fn info_reports_on_the_file_it_is_given_and_shows_paths_only_with_paths() {
+    let bytes = Package::new(
+        Project::new()
+            .module(Module::procedural("Module1"))
+            .references(vec![Reference::vba()])
+            .build(),
+    )
+    .build();
+    let path = file("info.xlsm", &bytes);
+
+    let hidden = run(&["info", &path, "--json"]);
+    let shown = run(&["info", "--paths", &path, "--json"]);
+
+    assert_eq!(exit_code(&hidden), 0, "{}", stderr(&hidden));
+    assert_eq!(json(&hidden)["vba_project"]["module_count"], 1);
+    assert_eq!(
+        json(&hidden)["vba_project"]["references"][0]["path"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        json(&shown)["vba_project"]["references"][0]["path"],
+        r"C:\Fixture\Library\vba.dll"
+    );
+}
+
+#[test]
+fn info_of_a_package_with_no_vba_project_succeeds_with_a_null_vba_project() {
+    let path = file("info-none.xlsx", &Package::without_vba_project().build());
+
+    let out = run(&["info", &path, "--json"]);
+
+    assert_eq!(exit_code(&out), 0, "{}", stderr(&out));
+    assert_eq!(json(&out)["vba_project"], serde_json::Value::Null);
 }

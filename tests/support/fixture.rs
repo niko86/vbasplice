@@ -16,12 +16,13 @@
 //!
 //! [`Package`] wraps a VBA project, or none, in the smallest package that
 //! reaches one by relationship: `[Content_Types].xml`, a workbook, one sheet,
-//! the VBA project part and, optionally, a signature part. It has no
+//! the VBA project part and, optionally, signature parts. It has no
 //! `docProps`.
 //!
-//! A real project's `PROJECT` stream also carries `CMG=`, `DPB=` and `GC=`
-//! lines when it is not locked; here they are written only for a locked
-//! project, so their presence is the lock.
+//! `PROJECT` carries `CMG=`, `DPB=` and `GC=` lines whether or not the project
+//! has a password, as Office writes it, each obfuscated as [MS-OVBA] 2.4.3
+//! says, so that a reader must decode them to tell a locked project from one
+//! that is not.
 
 #![allow(dead_code, reason = "each suite that includes this uses part of it")]
 
@@ -242,6 +243,13 @@ enum ReferenceRecord {
         extended: String,
         type_lib: String,
     },
+    /// REFERENCEPROJECT (0x000E): another VBA project, by path, with no GUID.
+    Project {
+        absolute: String,
+        relative: String,
+        major: u32,
+        minor: u16,
+    },
 }
 
 impl Reference {
@@ -272,6 +280,20 @@ impl Reference {
                 twiddled: twiddled.to_owned(),
                 extended: extended.to_owned(),
                 type_lib: type_lib.to_owned(),
+            },
+        }
+    }
+
+    /// Another VBA project, by its absolute and relative libids and its
+    /// version.
+    pub fn project(name: &str, absolute: &str, relative: &str, major: u32, minor: u16) -> Self {
+        Self {
+            name: name.to_owned(),
+            record: ReferenceRecord::Project {
+                absolute: absolute.to_owned(),
+                relative: relative.to_owned(),
+                major,
+                minor,
             },
         }
     }
@@ -314,7 +336,9 @@ impl Reference {
         Self::control(
             "MSForms",
             r"*\G{0D452EE1-E08F-101A-852E-02608C4D0BB4}#2.0#0#C:\Fixture\Library\forms.dll#Fixture forms library",
-            r"*\G{0D452EE1-E08F-101A-852E-02608C4D0BB4}#2.0#0#C:\Fixture\Library\forms.dll#Fixture forms library",
+            // The twiddled libid differs, so that a reader taking it for the
+            // original shows.
+            r"*\G{0F1C7DE5-0000-4000-8000-0000000000F1}#1.0#0#C:\Fixture\Temp\twiddled.dll#Fixture twiddled library",
             r"*\G{0F1C7DE5-0000-4000-8000-0000000000F0}#2.0#0#C:\Fixture\Temp\forms.exd#Fixture forms library",
             "{0D452EE1-E08F-101A-852E-02608C4D0BB4}",
         )
@@ -328,6 +352,7 @@ pub struct Project {
     code_page: u16,
     modules: Vec<Module>,
     references: Vec<Reference>,
+    password: bool,
     locked: bool,
     srp: Vec<usize>,
     purged: bool,
@@ -350,12 +375,20 @@ impl Project {
                 Reference::stdole(),
                 Reference::office(),
             ],
+            password: false,
             locked: false,
             srp: Vec::new(),
             purged: false,
             compat_version: true,
             dir: None,
         }
+    }
+
+    /// `PROJECTNAME`, and `Name=` in `PROJECT`, which must be ASCII.
+    pub fn name(mut self, name: &str) -> Self {
+        assert!(name.is_ascii(), "a fixture project's name is ASCII");
+        self.name = name.to_owned();
+        self
     }
 
     /// `PROJECTCODEPAGE`. Module names and sources given as bytes must be in
@@ -381,8 +414,17 @@ impl Project {
         self
     }
 
-    /// Lock the project: `PROJECT` gets `CMG=`, `DPB=` and `GC=` lines.
+    /// Give the project a password, without locking it for viewing: `DPB=`
+    /// holds a password hash, and `GC=` still says visible.
+    pub fn password(mut self) -> Self {
+        self.password = true;
+        self
+    }
+
+    /// Lock the project for viewing: it has a password, and `GC=` says the
+    /// editor does not show it.
     pub fn locked(mut self) -> Self {
+        self.password = true;
         self.locked = true;
         self
     }
@@ -493,7 +535,7 @@ impl Project {
 
     /// `PROJECT` ([MS-OVBA] 2.3.1): MBCS text, one line per module.
     fn project_stream(&self) -> Vec<u8> {
-        let mut text = b"ID=\"{0F1C7DE5-0000-4000-8000-000000000001}\"\r\n".to_vec();
+        let mut text = format!("ID=\"{PROJECT_ID}\"\r\n").into_bytes();
         if self.modules.iter().any(|m| m.kind == Kind::Designer) {
             // The forms package, which a designer module's form belongs to.
             text.extend(b"Package={AC9F2F90-E877-11CE-9F68-00AA00574A4F}\r\n");
@@ -512,13 +554,30 @@ impl Project {
         }
         text.extend(format!("Name=\"{}\"\r\n", self.name).bytes());
         text.extend(b"HelpContextID=\"0\"\r\nVersionCompatible32=\"393222000\"\r\n");
-        if self.locked {
-            // Protection state, password and visibility ([MS-OVBA]
-            // 2.3.1.15-17), each obfuscated as 2.4.3 says. The hex here is
-            // invented and the right shape only: it decodes to nothing.
-            text.extend(b"CMG=\"0F0D0B09070503010F0D0B09070503\"\r\n");
-            text.extend(b"DPB=\"8E8C8A88868482808E8C8A88868482808E8C8A88868482808E8C8A\"\r\n");
-            text.extend(b"GC=\"A0A2A4A6A8AAACAEA0A2A4A6A8\"\r\n");
+        // Protection state, password and visibility ([MS-OVBA] 2.3.1.15-17).
+        // Each line has its own seed, so that between them they step over
+        // 0, 1 and 3 ignored bytes.
+        let state: [u8; 4] = match self.password {
+            true => [0x04, 0, 0, 0],
+            false => [0; 4],
+        };
+        let password: Vec<u8> = match self.password {
+            // A PasswordHash (2.3.1.16) of invented bytes: its reserved 0xFF,
+            // 27 bytes of key and hash, and its terminator.
+            true => [vec![0xFF], invented(27), vec![0x00]].concat(),
+            // No password: a single NUL.
+            false => vec![0x00],
+        };
+        let visibility = match self.locked {
+            true => 0x00,
+            false => 0xFF,
+        };
+        for (key, seed, data) in [
+            ("CMG", 0x31, state.to_vec()),
+            ("DPB", 0x93, password),
+            ("GC", 0x0F, vec![visibility]),
+        ] {
+            text.extend(format!("{key}=\"{}\"\r\n", obfuscate(seed, PROJECT_ID, &data)).bytes());
         }
         text.extend(b"\r\n[Host Extender Info]\r\n");
         text.extend(b"&H00000001={3832D640-CF90-11CF-8E43-00A0C911005A};VBE;&H00000000\r\n");
@@ -604,6 +663,20 @@ impl Project {
                     data.extend(0_u32.to_le_bytes()); // Cookie
                     dir.record(0x0030, &data);
                 }
+                ReferenceRecord::Project {
+                    absolute,
+                    relative,
+                    major,
+                    minor,
+                } => {
+                    let mut data = (absolute.len() as u32).to_le_bytes().to_vec();
+                    data.extend(absolute.as_bytes());
+                    data.extend((relative.len() as u32).to_le_bytes());
+                    data.extend(relative.as_bytes());
+                    data.extend(major.to_le_bytes());
+                    data.extend(minor.to_le_bytes());
+                    dir.record(0x000E, &data);
+                }
             }
         }
 
@@ -639,6 +712,32 @@ impl Project {
         dir.record(0x0010, b""); // terminator
         dir.bytes
     }
+}
+
+/// The project's `ID=` in `PROJECT`: an invented GUID.
+const PROJECT_ID: &str = "{0F1C7DE5-0000-4000-8000-000000000001}";
+
+/// `data` obfuscated as [MS-OVBA] 2.4.3.2 says, as the hex `PROJECT` holds:
+/// `seed`, then the version and the project key, each XORed with it, then
+/// as many ignored bytes as the seed says, the length of `data` and `data`
+/// itself, each byte XORed with the sum of the encrypted byte two back and
+/// the plain byte one back.
+fn obfuscate(seed: u8, project_id: &str, data: &[u8]) -> String {
+    let key = project_id.bytes().fold(0_u8, u8::wrapping_add);
+    let version_enc = seed ^ 2;
+    let key_enc = seed ^ key;
+    let mut out = vec![seed, version_enc, key_enc];
+    let (mut plain_1, mut enc_1, mut enc_2) = (key, key_enc, version_enc);
+    let ignored = vec![0x5A; usize::from((seed & 6) / 2)];
+    let length = (data.len() as u32).to_le_bytes();
+    for &byte in ignored.iter().chain(&length).chain(data) {
+        let enc = byte ^ enc_2.wrapping_add(plain_1);
+        out.push(enc);
+        enc_2 = enc_1;
+        enc_1 = enc;
+        plain_1 = byte;
+    }
+    out.iter().map(|byte| format!("{byte:02X}")).collect()
 }
 
 /// A form's `\x03VBFrame` stream: the text that opens a form's definition.
@@ -723,7 +822,7 @@ pub const VBA_PROJECT_PART: &str = "xl/vbaProject.bin";
 pub struct Package {
     vba_project: Option<Vec<u8>>,
     vba_project_part: String,
-    signed: bool,
+    signatures: Vec<Signature>,
     extra: Vec<(String, Vec<u8>)>,
 }
 
@@ -733,7 +832,7 @@ impl Package {
         Self {
             vba_project: Some(vba_project),
             vba_project_part: VBA_PROJECT_PART.to_owned(),
-            signed: false,
+            signatures: Vec::new(),
             extra: Vec::new(),
         }
     }
@@ -756,10 +855,16 @@ impl Package {
         self
     }
 
-    /// Add a signature part, of invented bytes, reached by relationship from
-    /// the VBA project part and sitting beside it.
-    pub fn signed(mut self) -> Self {
-        self.signed = true;
+    /// Add the signature part, of invented bytes, reached by relationship
+    /// from the VBA project part and sitting beside it.
+    pub fn signed(self) -> Self {
+        self.signed_with(Signature::Original)
+    }
+
+    /// Add a signature part of the kind given, as [`signed`](Self::signed)
+    /// adds the first kind.
+    pub fn signed_with(mut self, signature: Signature) -> Self {
+        self.signatures.push(signature);
         self
     }
 
@@ -774,7 +879,6 @@ impl Package {
     /// The bytes of the zip container.
     pub fn build(&self) -> Vec<u8> {
         let (folder, file) = self.vba_project_part.rsplit_once('/').unwrap();
-        let signature = format!("{folder}/vbaProjectSignature.bin");
 
         let mut content_types = String::from(
             r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -797,17 +901,20 @@ impl Package {
                 self.vba_project_part.strip_prefix("xl/").unwrap(),
             ));
             parts.push((self.vba_project_part.clone(), vba_project.clone()));
-            if self.signed {
+            let mut signature_rels = Vec::new();
+            for (n, signature) in self.signatures.iter().enumerate() {
+                let (name, content_type, kind) = signature.part();
                 content_types.push_str(&format!(
-                    r#"<Override PartName="/{signature}" ContentType="application/vnd.ms-office.vbaProjectSignature"/>"#
+                    r#"<Override PartName="/{folder}/{name}" ContentType="{content_type}"/>"#
                 ));
-                let rels = relationships(&[relationship(
-                    "rId1",
-                    "http://schemas.microsoft.com/office/2006/relationships/vbaProjectSignature",
-                    "vbaProjectSignature.bin",
-                )]);
-                parts.push((format!("{folder}/_rels/{file}.rels"), rels.into_bytes()));
-                parts.push((signature, invented(64)));
+                signature_rels.push(relationship(&format!("rId{}", n + 1), kind, name));
+                parts.push((format!("{folder}/{name}"), invented(64)));
+            }
+            if !signature_rels.is_empty() {
+                parts.push((
+                    format!("{folder}/_rels/{file}.rels"),
+                    relationships(&signature_rels).into_bytes(),
+                ));
             }
         }
         content_types.push_str("</Types>");
@@ -841,6 +948,42 @@ impl Package {
             zip.write_all(&bytes).unwrap();
         }
         zip.finish().unwrap().into_inner()
+    }
+}
+
+/// A kind of signature over a VBA project ([MS-OVBA] 2.4.2), each in a part
+/// of its own beside the VBA project part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Signature {
+    /// The first kind, over the Contents Hash.
+    Original,
+    /// The agile kind, over the Agile Content Hash.
+    Agile,
+    /// The V3 kind, over the V3 Content Hash.
+    V3,
+}
+
+impl Signature {
+    /// The part's name, its content type, and the type of the relationship
+    /// to it from the VBA project part.
+    fn part(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Signature::Original => (
+                "vbaProjectSignature.bin",
+                "application/vnd.ms-office.vbaProjectSignature",
+                "http://schemas.microsoft.com/office/2006/relationships/vbaProjectSignature",
+            ),
+            Signature::Agile => (
+                "vbaProjectSignatureAgile.bin",
+                "application/vnd.ms-office.vbaProjectSignatureAgile",
+                "http://schemas.microsoft.com/office/2014/relationships/vbaProjectSignatureAgile",
+            ),
+            Signature::V3 => (
+                "vbaProjectSignatureV3.bin",
+                "application/vnd.ms-office.vbaProjectSignatureV3",
+                "http://schemas.microsoft.com/office/2020/07/relationships/vbaProjectSignatureV3",
+            ),
+        }
     }
 }
 
@@ -903,6 +1046,7 @@ pub fn projects() -> Vec<(&'static str, Project)> {
                     .source_bytes(b"Attribute VB_Name = \"\xCC\xEE\xE4\xF3\xEB\xFC1\"\r\n"),
             ),
         ),
+        ("password", plain.clone().password()),
         ("locked", plain.clone().locked()),
         (
             "__SRP_* streams and a long module",
@@ -933,6 +1077,13 @@ pub fn packages() -> Vec<(&'static str, Package)> {
     vec![
         ("plain", Package::new(plain())),
         ("signed", Package::new(plain()).signed()),
+        (
+            "every kind of signature",
+            Package::new(plain())
+                .signed()
+                .signed_with(Signature::Agile)
+                .signed_with(Signature::V3),
+        ),
         (
             "VBA project part moved",
             Package::new(plain())

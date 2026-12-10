@@ -18,7 +18,7 @@ use std::borrow::Cow;
 use encoding_rs::{Encoding, UTF_16BE, UTF_16LE};
 
 use crate::compression::decompress;
-use crate::dir::{self, DirModule};
+use crate::dir::DirModule;
 use crate::error::{Error, RESAVE, Result};
 use crate::open::VbaProject;
 
@@ -172,14 +172,7 @@ pub struct Source {
 impl VbaProject {
     /// The project's modules, in `dir` order.
     pub fn modules(&mut self) -> Result<Modules> {
-        let dir = decompress(&self.required("VBA/dir")?).map_err(|err| {
-            Error::unreadable(format!(
-                "the VBA project's dir stream cannot be read: {}, so the project is \
-                 damaged; {RESAVE}",
-                err.message()
-            ))
-        })?;
-        let dir = dir::parse(&dir)?;
+        let dir = self.dir()?;
         let encoding = encoding(dir.code_page)?;
         let declared = declared(&self.required("PROJECT")?);
         let modules = dir
@@ -214,16 +207,6 @@ impl VbaProject {
         })
     }
 
-    /// The stream at `path`, which a VBA project must hold.
-    fn required(&mut self, path: &str) -> Result<Vec<u8>> {
-        self.stream(path).map_err(|err| match err.code() {
-            crate::ErrorCode::NotFound => Error::unreadable(format!(
-                "the VBA project has no {path} stream, so it is damaged; {RESAVE}"
-            )),
-            _ => err,
-        })
-    }
-
     fn module(
         &self,
         module: &DirModule,
@@ -234,13 +217,12 @@ impl VbaProject {
         let unicode_name = module
             .name_unicode
             .as_deref()
-            .map(|bytes| utf16(bytes, &name, "MODULENAMEUNICODE"))
+            .map(|bytes| utf16(bytes, &format!("MODULENAMEUNICODE for the module {name}")))
             .transpose()?;
         let module_type = module_type(module, &name, declared)?;
         let unicode_stream = utf16(
             &module.stream_name_unicode,
-            &name,
-            "its Unicode stream name",
+            &format!("Unicode stream name for the module {name}"),
         )?;
         let mbcs_stream = decode(encoding, &module.stream_name).into_owned();
         let stream_name = [unicode_stream, mbcs_stream]
@@ -336,7 +318,7 @@ fn module_type(module: &DirModule, name: &str, declared: &[Declaration]) -> Resu
 
 /// The encoding of a code page, if `encoding_rs` has one that can hold the
 /// MBCS strings of a VBA project, which UTF-16 cannot.
-fn encoding(code_page: u16) -> Result<&'static Encoding> {
+pub(crate) fn encoding(code_page: u16) -> Result<&'static Encoding> {
     codepage::to_encoding_no_replacement(code_page)
         .filter(|&encoding| encoding != UTF_16LE && encoding != UTF_16BE)
         .ok_or_else(|| {
@@ -350,16 +332,16 @@ fn encoding(code_page: u16) -> Result<&'static Encoding> {
 
 /// `bytes`, in the code page, as text. A byte that does not decode becomes
 /// U+FFFD.
-fn decode<'a>(encoding: &'static Encoding, bytes: &'a [u8]) -> Cow<'a, str> {
+pub(crate) fn decode<'a>(encoding: &'static Encoding, bytes: &'a [u8]) -> Cow<'a, str> {
     encoding.decode_without_bom_handling(bytes).0
 }
 
-/// A UTF-16LE record of the module `name` as text. `what` names the record.
-fn utf16(bytes: &[u8], name: &str, what: &str) -> Result<String> {
+/// A UTF-16LE record of `dir` as text. `what` names the record.
+pub(crate) fn utf16(bytes: &[u8], what: &str) -> Result<String> {
     let malformed = || {
         Error::unreadable(format!(
-            "the dir stream's {what} for the module {name} is not UTF-16, so the \
-             project is malformed; {RESAVE}"
+            "the dir stream's {what} is not UTF-16, so the project is malformed; \
+             {RESAVE}"
         ))
     };
     if !bytes.len().is_multiple_of(2) {

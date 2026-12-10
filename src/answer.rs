@@ -208,11 +208,7 @@ pub fn modules(opened: Opened) -> Result<Answer> {
                 row.unicode_name.clone().unwrap_or_default(),
                 row.stream_name.clone(),
                 row.module_type.to_owned(),
-                match row.p_code {
-                    true => "yes",
-                    false => "no",
-                }
-                .to_owned(),
+                yes_no(row.p_code),
             ]
         })
         .collect();
@@ -266,4 +262,133 @@ pub fn get(opened: Opened, name: &str, raw: bool) -> Result<Answer> {
         )),
         false => answer,
     })
+}
+
+/// The columns of `info`: one row per fact, and one per reference.
+const INFO_HEADERS: &[&str] = &["FIELD", "VALUE"];
+
+/// The payload of `info --json`.
+#[derive(Serialize)]
+struct ProjectInfo {
+    vba_project: Option<InfoFields>,
+}
+
+/// A VBA project, as `info --json` gives it.
+#[derive(Serialize)]
+struct InfoFields {
+    name: String,
+    code_page: u16,
+    module_count: usize,
+    vba_project_version: u16,
+    srp_stream_count: usize,
+    p_code: bool,
+    locked: bool,
+    password: bool,
+    signatures: Option<SignatureFields>,
+    references: Vec<ReferenceFields>,
+}
+
+/// Which signature parts a package holds, as `info --json` gives them.
+#[derive(Serialize)]
+struct SignatureFields {
+    original: bool,
+    agile: bool,
+    v3: bool,
+}
+
+/// One reference, as `info --json` gives it.
+#[derive(Serialize)]
+struct ReferenceFields {
+    name: String,
+    guid: Option<String>,
+    version: Option<String>,
+    path: Option<String>,
+}
+
+/// What `info` answers: the VBA project as a whole, or `null` for a package
+/// with none.
+///
+/// A reference's path is left out, as `null`, unless `paths` asks for it,
+/// because it records where one machine found the library, which can name
+/// that machine's user, and an answer gets pasted into issues.
+pub fn info(opened: Opened, paths: bool) -> Result<Answer> {
+    let Opened::VbaProject(mut project) = opened else {
+        return Answer::line(
+            ProjectInfo { vba_project: None },
+            "the package has no VBA project",
+        );
+    };
+    let info = project.info()?;
+    let fields = InfoFields {
+        name: info.name,
+        code_page: info.code_page,
+        module_count: info.module_count,
+        vba_project_version: info.vba_project_version,
+        srp_stream_count: info.srp_stream_count,
+        p_code: info.p_code,
+        locked: info.locked,
+        password: info.password,
+        signatures: info.signatures.map(|found| SignatureFields {
+            original: found.original,
+            agile: found.agile,
+            v3: found.v3,
+        }),
+        references: info
+            .references
+            .into_iter()
+            .map(|reference| ReferenceFields {
+                path: reference.path.filter(|_| paths),
+                name: reference.name,
+                guid: reference.guid,
+                version: reference.version,
+            })
+            .collect(),
+    };
+    let mut rows = vec![
+        row("name", fields.name.clone()),
+        row("code page", fields.code_page.to_string()),
+        row("modules", fields.module_count.to_string()),
+        row(
+            "_VBA_PROJECT version",
+            format!("0x{:04X}", fields.vba_project_version),
+        ),
+        row("__SRP_* streams", fields.srp_stream_count.to_string()),
+        row("p-code", yes_no(fields.p_code)),
+        row("locked", yes_no(fields.locked)),
+        row("password", yes_no(fields.password)),
+    ];
+    if let Some(found) = &fields.signatures {
+        rows.push(row("signature", yes_no(found.original)));
+        rows.push(row("agile signature", yes_no(found.agile)));
+        rows.push(row("V3 signature", yes_no(found.v3)));
+    }
+    rows.extend(fields.references.iter().map(|reference| {
+        let parts = [
+            Some(&reference.name),
+            reference.guid.as_ref(),
+            reference.version.as_ref(),
+            reference.path.as_ref(),
+        ];
+        let value: Vec<&str> = parts.into_iter().flatten().map(String::as_str).collect();
+        row("reference", value.join(" "))
+    }));
+    Answer::rows(
+        ProjectInfo {
+            vba_project: Some(fields),
+        },
+        INFO_HEADERS,
+        rows,
+    )
+}
+
+fn row(field: &str, value: String) -> Vec<String> {
+    vec![field.to_owned(), value]
+}
+
+fn yes_no(flag: bool) -> String {
+    match flag {
+        true => "yes",
+        false => "no",
+    }
+    .to_owned()
 }

@@ -20,6 +20,7 @@ use roxmltree::Document;
 use zip::ZipArchive;
 
 use crate::error::{Error, RESAVE, Result};
+use crate::open::Signatures;
 
 /// The relationship types of the package's main document: transitional, as
 /// Office writes every package that can hold macros, and strict, which a
@@ -32,13 +33,31 @@ const OFFICE_DOCUMENT: [&str; 2] = [
 /// The relationship type of a main document's VBA project.
 const VBA_PROJECT: &str = "http://schemas.microsoft.com/office/2006/relationships/vbaProject";
 
+/// The relationship types of the signatures over a VBA project, each from
+/// the VBA project part to a part of its own ([MS-OFFMACRO2]): the first
+/// kind, the agile kind and the V3 kind.
+const SIGNATURE: &str =
+    "http://schemas.microsoft.com/office/2006/relationships/vbaProjectSignature";
+const AGILE_SIGNATURE: &str =
+    "http://schemas.microsoft.com/office/2014/relationships/vbaProjectSignatureAgile";
+const V3_SIGNATURE: &str =
+    "http://schemas.microsoft.com/office/2020/07/relationships/vbaProjectSignatureV3";
+
 /// The package root, as the owner of a set of relationships. It is not a
 /// part, so it is named by no path at all.
 const PACKAGE_ROOT: &str = "";
 
-/// The package's VBA project, if it has one: the part it is in, named as
-/// the container stores it, and its bytes.
-pub(crate) fn vba_project(bytes: &[u8]) -> Result<Option<(String, Vec<u8>)>> {
+/// A package's VBA project part.
+pub(crate) struct VbaProjectPart {
+    /// Its name, as the container stores it.
+    pub name: String,
+    pub bytes: Vec<u8>,
+    /// Which signature parts its relationships reach.
+    pub signatures: Signatures,
+}
+
+/// The package's VBA project, if it has one.
+pub(crate) fn vba_project(bytes: &[u8]) -> Result<Option<VbaProjectPart>> {
     let mut package = Package::over(bytes)?;
     let root = package.relationships(PACKAGE_ROOT)?;
     let Some(document) = OFFICE_DOCUMENT
@@ -61,7 +80,12 @@ pub(crate) fn vba_project(bytes: &[u8]) -> Result<Option<(String, Vec<u8>)>> {
         )));
     };
     let bytes = package.read(&stored)?;
-    Ok(Some((stored, bytes)))
+    let signatures = package.signatures(&stored)?;
+    Ok(Some(VbaProjectPart {
+        name: stored,
+        bytes,
+        signatures,
+    }))
 }
 
 /// The zip container.
@@ -106,6 +130,22 @@ impl<'a> Package<'a> {
         let mut bytes = Vec::new();
         entry.read_to_end(&mut bytes).map_err(|err| damaged(&err))?;
         Ok(bytes)
+    }
+
+    /// Which signature parts the VBA project part `part` reaches. A
+    /// relationship to a part the package does not hold reaches none.
+    fn signatures(&mut self, part: &str) -> Result<Signatures> {
+        let relationships = self.relationships(part)?;
+        let reaches = |kind| {
+            relationships
+                .part_of_kind(kind)
+                .is_some_and(|signature| self.stored_name(&signature).is_some())
+        };
+        Ok(Signatures {
+            original: reaches(SIGNATURE),
+            agile: reaches(AGILE_SIGNATURE),
+            v3: reaches(V3_SIGNATURE),
+        })
     }
 
     /// The relationships of `owner`, [`PACKAGE_ROOT`] for the package root.
