@@ -21,22 +21,37 @@ use zip::ZipArchive;
 
 use crate::error::{Error, Result};
 
-/// The relationship type of the package's main document.
-const OFFICE_DOCUMENT: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
+/// The relationship types of the package's main document: transitional, as
+/// Office writes every package that can hold macros, and strict, which a
+/// package without macros may be.
+const OFFICE_DOCUMENT: [&str; 2] = [
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument",
+    "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument",
+];
 
 /// The relationship type of a main document's VBA project.
 const VBA_PROJECT: &str = "http://schemas.microsoft.com/office/2006/relationships/vbaProject";
 
-/// The package's VBA project, if it has one: the part it is in and its
-/// bytes.
+/// The package root, as the owner of a set of relationships. It is not a
+/// part, so it is named by no path at all.
+const PACKAGE_ROOT: &str = "";
+
+/// What every message about a damaged package ends with: the fix.
+const RESAVE: &str = "if Office opens it, save a copy from Office and read that";
+
+/// The package's VBA project, if it has one: the part it is in, named as
+/// the container stores it, and its bytes.
 pub(crate) fn vba_project(bytes: &[u8]) -> Result<Option<(String, Vec<u8>)>> {
     let mut package = Package::over(bytes)?;
-    let root = package.relationships("")?;
-    let Some(document) = root.part_of_kind(OFFICE_DOCUMENT) else {
+    let root = package.relationships(PACKAGE_ROOT)?;
+    let Some(document) = OFFICE_DOCUMENT
+        .iter()
+        .find_map(|kind| root.part_of_kind(kind))
+    else {
         return Err(Error::unreadable(
             "a zip container but not a package: its root has no relationship to a main \
-             document",
+             document; give vbasplice a package (.xlsm, .xlsb, .docm, .pptm) or a VBA \
+             project on its own",
         ));
     };
     let Some(part) = package.relationships(&document)?.part_of_kind(VBA_PROJECT) else {
@@ -44,7 +59,8 @@ pub(crate) fn vba_project(bytes: &[u8]) -> Result<Option<(String, Vec<u8>)>> {
     };
     let Some(stored) = package.stored_name(&part) else {
         return Err(Error::unreadable(format!(
-            "{document} names its VBA project as {part}, which the package does not hold"
+            "{document} names its VBA project as {part}, which the package does not \
+             hold, so the package is damaged; {RESAVE}"
         )));
     };
     let bytes = package.read(&stored)?;
@@ -59,7 +75,10 @@ struct Package<'a> {
 impl<'a> Package<'a> {
     fn over(bytes: &'a [u8]) -> Result<Self> {
         let archive = ZipArchive::new(Cursor::new(bytes)).map_err(|err| {
-            Error::unreadable(format!("a zip container that cannot be read: {err}"))
+            Error::unreadable(format!(
+                "a zip container that cannot be read, so the package is damaged: {err}; \
+                 {RESAVE}"
+            ))
         })?;
         Ok(Package { archive })
     }
@@ -78,34 +97,37 @@ impl<'a> Package<'a> {
             .map(str::to_owned)
     }
 
-    /// The bytes of `part`.
-    fn read(&mut self, part: &str) -> Result<Vec<u8>> {
-        let name = self
-            .stored_name(part)
-            .ok_or_else(|| Error::unreadable(format!("no part {part}")))?;
-        let mut entry = self
-            .archive
-            .by_name(&name)
-            .map_err(|err| Error::unreadable(format!("part {part} cannot be read: {err}")))?;
+    /// The bytes of the part the container stores as `stored`, a name
+    /// [`stored_name`](Self::stored_name) gave back.
+    fn read(&mut self, stored: &str) -> Result<Vec<u8>> {
+        let damaged = |err: &dyn std::fmt::Display| {
+            Error::unreadable(format!(
+                "part {stored} cannot be read, so the package is damaged: {err}; {RESAVE}"
+            ))
+        };
+        let mut entry = self.archive.by_name(stored).map_err(|err| damaged(&err))?;
         let mut bytes = Vec::new();
-        entry
-            .read_to_end(&mut bytes)
-            .map_err(|err| Error::unreadable(format!("part {part} cannot be read: {err}")))?;
+        entry.read_to_end(&mut bytes).map_err(|err| damaged(&err))?;
         Ok(bytes)
     }
 
-    /// The relationships of `owner`, the empty string for the package root.
+    /// The relationships of `owner`, [`PACKAGE_ROOT`] for the package root.
     /// A part with no relationships part beside it simply has none.
     fn relationships(&mut self, owner: &str) -> Result<Relationships> {
-        let rels = rels_path(owner);
-        if self.stored_name(&rels).is_none() {
+        let Some(rels) = self.stored_name(&rels_path(owner)) else {
             return Ok(Relationships::none(owner));
-        }
+        };
         let bytes = self.read(&rels)?;
-        let xml = std::str::from_utf8(&bytes)
-            .map_err(|_| Error::unreadable(format!("{rels} is not UTF-8 text")))?;
-        Relationships::parse(owner, xml)
-            .map_err(|err| Error::unreadable(format!("{rels} is not valid XML: {err}")))
+        let xml = std::str::from_utf8(&bytes).map_err(|_| {
+            Error::unreadable(format!(
+                "{rels} is not UTF-8 text, so the package is damaged; {RESAVE}"
+            ))
+        })?;
+        Relationships::parse(owner, xml).map_err(|err| {
+            Error::unreadable(format!(
+                "{rels} is not valid XML, so the package is damaged: {err}; {RESAVE}"
+            ))
+        })
     }
 }
 
@@ -166,7 +188,7 @@ impl Relationships {
 /// Where the relationships of `part` live: `_rels` beside it, named after it.
 /// The package root owns `_rels/.rels`, and is named by the empty string.
 fn rels_path(part: &str) -> String {
-    if part.is_empty() {
+    if part == PACKAGE_ROOT {
         return "_rels/.rels".to_owned();
     }
     match part.rsplit_once('/') {

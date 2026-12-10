@@ -9,7 +9,7 @@
 //! breaks [MS-CFB] is reported, not repaired.
 
 use std::fmt;
-use std::io::{Cursor, Read};
+use std::io::{Cursor, ErrorKind, Read};
 
 use cfb::CompoundFile;
 
@@ -18,10 +18,10 @@ use crate::package;
 
 /// The first four bytes of a zip container's first local file header, and so
 /// of a package.
-const PACKAGE: [u8; 4] = *b"PK\x03\x04";
+const PACKAGE_SIGNATURE: [u8; 4] = *b"PK\x03\x04";
 
 /// The first four bytes of a compound file ([MS-CFB] 2.2).
-const COMPOUND_FILE: [u8; 4] = [0xD0, 0xCF, 0x11, 0xE0];
+const COMPOUND_FILE_SIGNATURE: [u8; 4] = [0xD0, 0xCF, 0x11, 0xE0];
 
 /// The storage at the root of a VBA project that holds its modules ([MS-OVBA]
 /// 2.2.2). `cfb` compares names as [MS-CFB] 2.6.4 says, without regard to
@@ -56,18 +56,24 @@ impl VbaProject {
     }
 
     /// The bytes of the stream at `path`, from the root of the VBA project:
-    /// `PROJECT`, or `VBA/dir`. A stream the project does not hold is
-    /// unreadable, because every stream a reader asks for is one a well-formed
-    /// project has.
+    /// `PROJECT`, or `VBA/dir`.
+    ///
+    /// A stream the project does not hold is not found, so that a reader can
+    /// try another name for it; whether its absence makes the project
+    /// malformed is the reader's to say. A stream that is there but cannot be
+    /// read is unreadable.
     pub fn stream(&mut self, path: &str) -> Result<Vec<u8>> {
         let mut bytes = Vec::new();
         self.file
             .open_stream(path)
             .and_then(|mut stream| stream.read_to_end(&mut bytes))
-            .map_err(|err| {
-                Error::unreadable(format!(
+            .map_err(|err| match err.kind() {
+                ErrorKind::NotFound => {
+                    Error::not_found(format!("the VBA project holds no stream {path}"))
+                }
+                _ => Error::unreadable(format!(
                     "the VBA project's stream {path} cannot be read: {err}"
-                ))
+                )),
             })?;
         Ok(bytes)
     }
@@ -84,7 +90,7 @@ impl fmt::Debug for VbaProject {
 /// Open `bytes` as a package or a VBA project, deciding which by their first
 /// four bytes.
 pub fn open(bytes: &[u8]) -> Result<Opened> {
-    if bytes.starts_with(&PACKAGE) {
+    if bytes.starts_with(&PACKAGE_SIGNATURE) {
         let Some((part, bytes)) = package::vba_project(bytes)? else {
             return Ok(Opened::NoVbaProject);
         };
@@ -92,7 +98,8 @@ pub fn open(bytes: &[u8]) -> Result<Opened> {
         if !file.is_storage(VBA) {
             return Err(Error::unreadable(format!(
                 "the VBA project part {part} has no VBA storage at its root, so it is not \
-                 a VBA project"
+                 a VBA project and the package is damaged; if Office opens it, save a \
+                 copy from Office and read that"
             )));
         }
         return Ok(Opened::VbaProject(VbaProject {
@@ -100,7 +107,7 @@ pub fn open(bytes: &[u8]) -> Result<Opened> {
             part: Some(part),
         }));
     }
-    if bytes.starts_with(&COMPOUND_FILE) {
+    if bytes.starts_with(&COMPOUND_FILE_SIGNATURE) {
         let file = compound_file(bytes.to_vec(), "this compound file")?;
         if !file.is_storage(VBA) {
             return Err(not_a_vba_project(&file));
@@ -109,7 +116,8 @@ pub fn open(bytes: &[u8]) -> Result<Opened> {
     }
     Err(Error::unreadable(
         "neither a package nor a VBA project: a package begins PK\\3\\4 and a VBA \
-         project begins D0 CF 11 E0, and these bytes begin with neither",
+         project begins D0 CF 11 E0, and these bytes begin with neither; give vbasplice \
+         a package (.xlsm, .xlsb, .docm, .pptm) or a VBA project on its own",
     ))
 }
 
@@ -119,7 +127,8 @@ fn compound_file(bytes: Vec<u8>, what: &str) -> Result<CompoundFile<Cursor<Vec<u
     CompoundFile::open_strict(Cursor::new(bytes)).map_err(|err| {
         Error::unreadable(format!(
             "{what} cannot be read as a compound file that keeps to [MS-CFB], which is \
-             the only kind vbasplice reads: {err}"
+             the only kind vbasplice reads: {err}. It may be damaged; if Office opens \
+             it, save a copy from Office and read that"
         ))
     })
 }

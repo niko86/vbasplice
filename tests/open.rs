@@ -237,19 +237,21 @@ fn a_vba_project_at_the_usual_path_that_no_relationship_names_is_not_the_package
 /// `package` with each part passed through `change`, which may drop it.
 fn rezip(package: &[u8], change: impl Fn(&str, Vec<u8>) -> Option<Vec<u8>>) -> Vec<u8> {
     let mut archive = zip::ZipArchive::new(Cursor::new(package)).unwrap();
-    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let mut parts = Vec::new();
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).unwrap();
         let name = entry.name().to_owned();
         let mut bytes = Vec::new();
         entry.read_to_end(&mut bytes).unwrap();
         if let Some(bytes) = change(&name, bytes) {
-            out.start_file(name, zip::write::SimpleFileOptions::default())
-                .unwrap();
-            out.write_all(&bytes).unwrap();
+            parts.push((name, bytes));
         }
     }
-    out.finish().unwrap().into_inner()
+    let parts: Vec<(&str, &[u8])> = parts
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
+    zip_of(&parts)
 }
 
 /// The plain package, with its VBA project part's bytes replaced.
@@ -355,7 +357,7 @@ fn zip_of(parts: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 #[test]
-fn a_document_reaches_its_vba_project_as_a_workbook_does() {
+fn a_package_with_its_main_part_outside_xl_reaches_its_vba_project_the_same_way() {
     let project = project().build();
     let bytes = zip_of(&[
         (
@@ -395,4 +397,32 @@ fn a_part_is_found_and_named_as_stored_whatever_the_case_its_relationship_spells
 
     // The part is named as the container holds it, not as it was asked for.
     assert_eq!(vba_project(&bytes).part(), Some("xl/vbaProject.bin"));
+}
+
+#[test]
+fn a_stream_the_vba_project_does_not_hold_is_not_found() {
+    let mut opened = vba_project(&project().build());
+
+    let err = opened.stream("VBA/NoSuchModule").unwrap_err();
+
+    assert_eq!(err.code(), ErrorCode::NotFound, "{}", err.message());
+    assert!(
+        err.message().contains("VBA/NoSuchModule"),
+        "{}",
+        err.message()
+    );
+}
+
+#[test]
+fn a_strict_open_xml_package_without_macros_opens_to_no_vba_project() {
+    let bytes = zip_of(&[
+        (
+            "_rels/.rels",
+            br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#,
+        ),
+        ("xl/workbook.xml", b"<workbook xmlns=\"urn:x\"/>"),
+    ]);
+
+    assert!(matches!(open(&bytes), Ok(Opened::NoVbaProject)));
 }
