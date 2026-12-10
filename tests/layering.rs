@@ -35,13 +35,38 @@ fn only_the_binary_reaches_for_the_filesystem() {
             "canonicalize",
         ] {
             assert!(
-                !source.contains(forbidden),
+                !holds_as_a_name(&source, forbidden),
                 "src/{name} names {forbidden}; the library works on &[u8], and only the binary reads files"
             );
         }
         checked += 1;
     }
     assert!(checked > 0, "the library has modules to check");
+}
+
+/// Whether `source` holds `pattern` where it starts a name: `File::` is
+/// `std::fs::File`, but `CompoundFile::` is `cfb`'s compound file, which works
+/// on bytes. A pattern that starts with punctuation matches anywhere.
+fn holds_as_a_name(source: &str, pattern: &str) -> bool {
+    let is_ident = |c: char| c.is_alphanumeric() || c == '_';
+    if !pattern.starts_with(is_ident) {
+        return source.contains(pattern);
+    }
+    source
+        .match_indices(pattern)
+        .any(|(at, _)| !source[..at].ends_with(is_ident))
+}
+
+#[test]
+fn a_name_that_ends_in_a_forbidden_one_is_not_it() {
+    assert!(holds_as_a_name("let f = File::open(p);", "File::"));
+    assert!(holds_as_a_name("std::fs::read(p)", "fs::"));
+    assert!(!holds_as_a_name("CompoundFile::open_strict(c)", "File::"));
+    assert!(holds_as_a_name(
+        "CompoundFile::new(); File::create(p)",
+        "File::"
+    ));
+    assert!(holds_as_a_name("path.exists()", ".exists()"));
 }
 
 fn walk(dir: &Path) -> Vec<std::path::PathBuf> {

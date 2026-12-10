@@ -14,6 +14,18 @@ _Avoid_: workbook, file, document
 The compound file that holds a package's macros, reached from the package by a relationship. It can also be given on its own, outside any package.
 _Avoid_: macro project, vbaProject.bin, project file
 
+**Main document**:
+The part a package's root names as its content, such as the workbook of an `.xlsm` or the document of a `.docm`. A package's VBA project is reached by relationship from its main document.
+_Avoid_: main part, start part, officeDocument
+
+**Encrypted package**:
+A package encrypted with a password to open, which Office stores inside a compound file instead of as a zip. Its encryption covers the whole package, unlike a locked VBA project, which only the editor guards.
+_Avoid_: protected package, password-protected file
+
+**Legacy format**:
+An Office file from before packages, such as an `.xls` or a `.doc`: one compound file holding the content, with the VBA project in a storage below its root. An `.xlsb` is binary but is a package, not a legacy format.
+_Avoid_: binary format, old format, BIFF
+
 ### Modules
 
 **Module**:
