@@ -12,12 +12,31 @@
 //! it is procedural. A record the walker needs that is missing, or one cut
 //! short, makes the project unreadable.
 
+use crate::compression::decompress;
 use crate::error::{Error, RESAVE, Result};
+use crate::open::VbaProject;
 
 /// `PROJECTCODEPAGE`.
 const CODE_PAGE: u16 = 0x0003;
+/// `PROJECTNAME`.
+const PROJECT_NAME: u16 = 0x0004;
 /// `PROJECTVERSION`, whose `Size` (always 4) leaves out its last 2 bytes.
 const VERSION: u16 = 0x0009;
+/// `REFERENCENAME`, which starts a reference, and which a control reference
+/// repeats for its extended part.
+const REFERENCE_NAME: u16 = 0x0016;
+/// The Unicode copy of `REFERENCENAME`, under its own `Id`.
+const REFERENCE_NAME_UNICODE: u16 = 0x003E;
+/// `REFERENCEREGISTERED`: a library by its libid.
+const REFERENCE_REGISTERED: u16 = 0x000D;
+/// `REFERENCEPROJECT`: another VBA project, by path and version.
+const REFERENCE_PROJECT: u16 = 0x000E;
+/// `REFERENCEORIGINAL`: a control library's libid, which comes first.
+const REFERENCE_ORIGINAL: u16 = 0x0033;
+/// `REFERENCECONTROL`: a control library's twiddled libid.
+const REFERENCE_CONTROL: u16 = 0x002F;
+/// The extended part of `REFERENCECONTROL`, under its own `Id`, which ends it.
+const REFERENCE_EXTENDED: u16 = 0x0030;
 /// `PROJECTMODULES`: how many modules follow.
 const MODULES: u16 = 0x000F;
 /// `PROJECTCOOKIE`, which follows `PROJECTMODULES`.
@@ -45,10 +64,39 @@ const MODULE_TERMINATOR: u16 = 0x002B;
 /// What `dir` says that a reader of modules needs.
 #[derive(Debug)]
 pub(crate) struct Dir {
+    /// `PROJECTNAME`, in the code page.
+    pub name: Vec<u8>,
     /// `PROJECTCODEPAGE`: the code page of every MBCS string in the project.
     pub code_page: u16,
+    /// The references, in the order `dir` gives them.
+    pub references: Vec<DirReference>,
     /// The modules, in the order `dir` gives them.
     pub modules: Vec<DirModule>,
+}
+
+/// One reference's records, undecoded.
+#[derive(Debug)]
+pub(crate) struct DirReference {
+    /// `REFERENCENAME`, in the code page.
+    pub name: Vec<u8>,
+    /// Its Unicode copy, UTF-16LE, if it is there.
+    pub name_unicode: Option<Vec<u8>>,
+    /// What it refers to, if a record said.
+    pub target: Option<Target>,
+}
+
+/// What a reference refers to.
+#[derive(Debug)]
+pub(crate) enum Target {
+    /// A library, by its libid, in the code page: a registered library's, or
+    /// a control library's original libid, else its twiddled one.
+    Libid(Vec<u8>),
+    /// Another VBA project, by its absolute libid and its version.
+    Project {
+        libid: Vec<u8>,
+        major: u32,
+        minor: u16,
+    },
 }
 
 /// One module's records, undecoded.
@@ -106,20 +154,40 @@ impl<'a> Records<'a> {
     }
 }
 
+impl VbaProject {
+    /// What the project's `dir` stream says.
+    pub(crate) fn dir(&mut self) -> Result<Dir> {
+        let dir = decompress(&self.required("VBA/dir")?).map_err(|err| {
+            Error::unreadable(format!(
+                "the VBA project's dir stream cannot be read: {}, so the project is \
+                 damaged; {RESAVE}",
+                err.message()
+            ))
+        })?;
+        parse(&dir)
+    }
+}
+
 /// Read `dir`, decompressed.
-pub(crate) fn parse(bytes: &[u8]) -> Result<Dir> {
+fn parse(bytes: &[u8]) -> Result<Dir> {
     let mut records = Records { bytes, at: 0 };
     let mut code_page = None;
+    let mut name = None;
+    let mut references = References::default();
     let count = loop {
         let record = records.next()?;
         match record.id {
             CODE_PAGE => code_page = Some(u16_of(&record)?),
+            PROJECT_NAME => name = Some(record.data.to_vec()),
             MODULES => break u16_of(&record)?,
             TERMINATOR => return Err(malformed("it ends before PROJECTMODULES")),
-            _ => {}
+            // Every other record is a reference's, which `References` reads,
+            // or one this walker has no use for, which it steps over.
+            _ => references.record(&record)?,
         }
     };
     let code_page = code_page.ok_or_else(|| malformed("it has no PROJECTCODEPAGE"))?;
+    let name = name.ok_or_else(|| malformed("it has no PROJECTNAME"))?;
     if records.next()?.id != COOKIE {
         return Err(malformed("PROJECTMODULES is not followed by PROJECTCOOKIE"));
     }
@@ -131,7 +199,101 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Dir> {
             "more modules follow the {count} PROJECTMODULES gives"
         )));
     }
-    Ok(Dir { code_page, modules })
+    Ok(Dir {
+        name,
+        code_page,
+        references: references.all,
+        modules,
+    })
+}
+
+/// The references, as their records are read.
+#[derive(Default)]
+struct References {
+    all: Vec<DirReference>,
+    /// Whether the records are inside a control reference, between its
+    /// twiddled libid and its extended part, where `REFERENCENAME` names the
+    /// extended part rather than starting a reference.
+    in_control: bool,
+}
+
+impl References {
+    /// Read `record`, if it belongs to a reference; step over it if not.
+    fn record(&mut self, record: &Record<'_>) -> Result<()> {
+        match (record.id, self.in_control) {
+            (REFERENCE_NAME, false) => self.all.push(DirReference {
+                name: record.data.to_vec(),
+                name_unicode: None,
+                target: None,
+            }),
+            (REFERENCE_NAME_UNICODE, false) => {
+                self.current(record)?
+                    .name_unicode
+                    .get_or_insert_with(|| record.data.to_vec());
+            }
+            (REFERENCE_NAME | REFERENCE_NAME_UNICODE, true) => {}
+            (REFERENCE_ORIGINAL, _) => {
+                self.current(record)?.target = Some(Target::Libid(record.data.to_vec()));
+            }
+            (REFERENCE_CONTROL, _) => {
+                self.in_control = true;
+                let twiddled = sized(record, record.data)?.0;
+                self.current(record)?
+                    .target
+                    .get_or_insert_with(|| Target::Libid(twiddled.to_vec()));
+            }
+            (REFERENCE_EXTENDED, _) => self.in_control = false,
+            (REFERENCE_REGISTERED, _) => {
+                let libid = sized(record, record.data)?.0;
+                self.current(record)?.target = Some(Target::Libid(libid.to_vec()));
+            }
+            (REFERENCE_PROJECT, _) => {
+                let (libid, rest) = sized(record, record.data)?;
+                let (_relative, rest) = sized(record, rest)?;
+                let (&major, rest) = rest
+                    .split_first_chunk::<4>()
+                    .ok_or_else(|| cut_short(record))?;
+                let &minor = rest.first_chunk::<2>().ok_or_else(|| cut_short(record))?;
+                self.current(record)?.target = Some(Target::Project {
+                    libid: libid.to_vec(),
+                    major: u32::from_le_bytes(major),
+                    minor: u16::from_le_bytes(minor),
+                });
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The reference `record` belongs to: the last one named.
+    fn current(&mut self, record: &Record<'_>) -> Result<&mut DirReference> {
+        self.all.last_mut().ok_or_else(|| {
+            malformed(format!(
+                "the reference record {:#06x} comes before any REFERENCENAME",
+                record.id
+            ))
+        })
+    }
+}
+
+/// A u32 size, then that many bytes, from the start of `data`, a part of
+/// `record`'s: the bytes, and what follows them.
+fn sized<'a>(record: &Record<'_>, data: &'a [u8]) -> Result<(&'a [u8], &'a [u8])> {
+    let (&size, rest) = data
+        .split_first_chunk::<4>()
+        .ok_or_else(|| cut_short(record))?;
+    let size = u32::from_le_bytes(size) as usize;
+    match rest.len() >= size {
+        true => Ok(rest.split_at(size)),
+        false => Err(cut_short(record)),
+    }
+}
+
+fn cut_short(record: &Record<'_>) -> Error {
+    malformed(format!(
+        "the record {:#06x} is too short for what it holds",
+        record.id
+    ))
 }
 
 /// One `MODULE` record, from its `MODULENAME` to its terminator.

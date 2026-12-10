@@ -45,7 +45,7 @@ The compiled form of a project's modules, which only the Office build that wrote
 _Avoid_: performance cache, compiled code
 
 **Locked**:
-Said of a VBA project that the editor will not show without a password. The lock belongs to the editor: the source is stored unencrypted either way.
+Said of a VBA project that the editor will not show without a password. The lock belongs to the editor: the source is stored unencrypted either way. A project can have a password and not be locked, when the password guards only its properties.
 _Avoid_: protected, encrypted, password-protected
 
 **Reference**:

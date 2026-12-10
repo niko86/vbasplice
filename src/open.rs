@@ -13,7 +13,7 @@ use std::io::{Cursor, ErrorKind, Read};
 
 use cfb::CompoundFile;
 
-use crate::error::{Error, Result};
+use crate::error::{Error, ErrorCode, RESAVE, Result};
 use crate::package;
 
 /// The first four bytes of a zip container's first local file header, and so
@@ -31,6 +31,19 @@ const VBA: &str = "/VBA";
 /// The stream that holds a package encrypted with a password ([MS-OFFCRYPTO]).
 const ENCRYPTED_PACKAGE: &str = "/EncryptedPackage";
 
+/// Which signatures over a VBA project its package holds, each a part
+/// reached by relationship from the VBA project part ([MS-OFFMACRO2]).
+/// Whether a signature is valid is not asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Signatures {
+    /// The original kind, over the Contents Hash ([MS-OVBA] 2.4.2).
+    pub original: bool,
+    /// The agile kind, over the Agile Content Hash.
+    pub agile: bool,
+    /// The V3 kind, over the V3 Content Hash.
+    pub v3: bool,
+}
+
 /// What the bytes opened to.
 #[derive(Debug)]
 pub enum Opened {
@@ -46,6 +59,7 @@ pub enum Opened {
 pub struct VbaProject {
     file: CompoundFile<Cursor<Vec<u8>>>,
     part: Option<String>,
+    signatures: Option<Signatures>,
 }
 
 impl VbaProject {
@@ -53,6 +67,13 @@ impl VbaProject {
     /// given on its own.
     pub fn part(&self) -> Option<&str> {
         self.part.as_deref()
+    }
+
+    /// Which signature parts the package's VBA project part reaches, or
+    /// `None` for a VBA project given on its own, which has no parts beside
+    /// it.
+    pub fn signatures(&self) -> Option<Signatures> {
+        self.signatures
     }
 
     /// The bytes of the stream at `path`, from the root of the VBA project:
@@ -78,6 +99,31 @@ impl VbaProject {
         Ok(bytes)
     }
 
+    /// The stream at `path`, which a VBA project must hold: one it does not
+    /// is unreadable.
+    pub(crate) fn required(&mut self, path: &str) -> Result<Vec<u8>> {
+        self.stream(path).map_err(|err| match err.code() {
+            ErrorCode::NotFound => Error::unreadable(format!(
+                "the VBA project has no {path} stream, so it is damaged; {RESAVE}"
+            )),
+            _ => err,
+        })
+    }
+
+    /// The names of the streams directly in the storage at `path`, from the
+    /// project's root.
+    pub(crate) fn streams_in(&self, path: &str) -> Vec<String> {
+        self.file
+            .read_storage(path)
+            .map(|entries| {
+                entries
+                    .filter(|entry| entry.is_stream())
+                    .map(|entry| entry.name().to_owned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Whether the project holds a stream at `path`, from its root.
     pub(crate) fn has_stream(&self, path: &str) -> bool {
         self.file.is_stream(path)
@@ -88,6 +134,7 @@ impl fmt::Debug for VbaProject {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("VbaProject")
             .field("part", &self.part)
+            .field("signatures", &self.signatures)
             .finish_non_exhaustive()
     }
 }
@@ -96,10 +143,11 @@ impl fmt::Debug for VbaProject {
 /// four bytes.
 pub fn open(bytes: &[u8]) -> Result<Opened> {
     if bytes.starts_with(&PACKAGE_SIGNATURE) {
-        let Some((part, bytes)) = package::vba_project(bytes)? else {
+        let Some(found) = package::vba_project(bytes)? else {
             return Ok(Opened::NoVbaProject);
         };
-        let file = compound_file(bytes, &format!("the VBA project part {part}"))?;
+        let part = found.name;
+        let file = compound_file(found.bytes, &format!("the VBA project part {part}"))?;
         if !file.is_storage(VBA) {
             return Err(Error::unreadable(format!(
                 "the VBA project part {part} has no VBA storage at its root, so it is not \
@@ -110,6 +158,7 @@ pub fn open(bytes: &[u8]) -> Result<Opened> {
         return Ok(Opened::VbaProject(VbaProject {
             file,
             part: Some(part),
+            signatures: Some(found.signatures),
         }));
     }
     if bytes.starts_with(&COMPOUND_FILE_SIGNATURE) {
@@ -117,7 +166,11 @@ pub fn open(bytes: &[u8]) -> Result<Opened> {
         if !file.is_storage(VBA) {
             return Err(not_a_vba_project(&file));
         }
-        return Ok(Opened::VbaProject(VbaProject { file, part: None }));
+        return Ok(Opened::VbaProject(VbaProject {
+            file,
+            part: None,
+            signatures: None,
+        }));
     }
     Err(Error::unreadable(
         "neither a package nor a VBA project: a package begins PK\\3\\4 and a VBA \

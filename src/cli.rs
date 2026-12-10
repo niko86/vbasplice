@@ -47,6 +47,21 @@ pub enum Command {
         file: PathBuf,
     },
 
+    /// Report on a VBA project as a whole: its name, code page, modules,
+    /// p-code, lock and password, signatures and references.
+    #[command(after_help = "Example:\n  vbasplice info Book1.xlsm --json")]
+    Info {
+        /// The package (.xlsm, .xlsb, .docm, .pptm) or VBA project to read.
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+
+        /// Show where the machine that saved the project found each
+        /// reference. Hidden by default, because a path can name a user and
+        /// a machine.
+        #[arg(long)]
+        paths: bool,
+    },
+
     /// Print a module's source, as UTF-8 with its line endings as stored.
     #[command(after_help = "Example:\n  vbasplice get Book1.xlsm Module1")]
     Get {

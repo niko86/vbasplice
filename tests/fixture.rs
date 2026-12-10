@@ -238,15 +238,19 @@ fn a_project_in_code_page_1251_holds_names_and_source_in_it() {
 }
 
 #[test]
-fn only_a_locked_project_has_cmg_dpb_and_gc_lines() {
-    let has = |project: Project, key: &str| {
+fn every_project_has_cmg_dpb_and_gc_lines_as_office_writes_them_and_a_lock_changes_what_they_hold()
+{
+    let line = |project: Project, key: &str| {
         project_lines(&mut open(project.build()))
-            .iter()
-            .any(|line| line.starts_with(key))
+            .into_iter()
+            .find(|line| line.starts_with(key))
     };
     for key in ["CMG=\"", "DPB=\"", "GC=\""] {
-        assert!(has(Project::new().locked(), key), "locked: {key}");
-        assert!(!has(Project::new(), key), "unlocked: {key}");
+        let unlocked = line(Project::new(), key);
+        let locked = line(Project::new().locked(), key);
+        assert!(unlocked.is_some(), "unlocked: {key}");
+        assert!(locked.is_some(), "locked: {key}");
+        assert_ne!(unlocked, locked, "{key}");
     }
 }
 
@@ -358,7 +362,10 @@ fn references_are_recorded_with_their_names_and_libids() {
 
     let original = String::from_utf8(field(&records, 0x0033).to_vec()).unwrap();
     assert!(original.starts_with(r"*\G{0D452EE1-E08F-101A-852E-02608C4D0BB4}#2.0#"));
-    assert!(libid(field(&records, 0x002F)).starts_with(r"*\G{0D452EE1"));
+    assert!(
+        libid(field(&records, 0x002F))
+            .starts_with(r"*\G{0F1C7DE5-0000-4000-8000-0000000000F1}#1.0#")
+    );
     let extended = field(&records, 0x0030);
     let size = 4 + u32_of(&extended[..4]) as usize + 6;
     assert!(libid(extended).ends_with("forms.exd#Fixture forms library"));

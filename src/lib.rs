@@ -5,8 +5,9 @@
 //! rather than shared as a crate; the [MS-OVBA] decompressor that every
 //! compressed stream of a VBA project is read through ([`compression`]);
 //! [`open()`], which takes the bytes of a package or a VBA project to an
-//! opened VBA project, or to a package's having none; and [`modules`], which
-//! lists an opened project's modules and reads their sources.
+//! opened VBA project, or to a package's having none; [`modules`], which
+//! lists an opened project's modules and reads their sources; and [`info`],
+//! which reports on an opened project as a whole.
 //!
 //! A verb comes back with an [`Answer`], one result in two shapes, or an
 //! [`Error`], whose stable code maps to a frozen exit code. [`render()`] turns
@@ -26,6 +27,7 @@ mod dir;
 pub mod envelope;
 pub mod error;
 pub mod help;
+pub mod info;
 pub mod modules;
 pub mod open;
 mod package;
