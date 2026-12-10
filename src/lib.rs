@@ -1,8 +1,10 @@
 //! vbasplice: reading the VBA project inside an Office package.
 //!
-//! Nothing about VBA is built yet; see the issues for what the crate is to
+//! Little about VBA is built yet; see the issues for what the crate is to
 //! cover. What is here is the contract every command will speak, copied from
-//! xlsplice's as a convention rather than shared as a crate.
+//! xlsplice's as a convention rather than shared as a crate, and the
+//! [MS-OVBA] decompressor that every compressed stream of a VBA project is
+//! read through ([`compression`]).
 //!
 //! A verb comes back with an [`Answer`], one result in two shapes, or an
 //! [`Error`], whose stable code maps to a frozen exit code. [`render()`] turns
@@ -16,6 +18,7 @@
 //! See `GLOSSARY.md` for the vocabulary and `docs/adr/` for the decisions.
 
 pub mod answer;
+pub mod compression;
 pub mod crash;
 pub mod envelope;
 pub mod error;
