@@ -398,6 +398,76 @@ pub fn info(opened: Opened, paths: bool) -> Result<Answer> {
     Ok(warn_of_assumed(answer, info.assumed_code_page))
 }
 
+/// The columns of `fingerprint`: one row per module, then the project's.
+const FINGERPRINT_HEADERS: &[&str] = &["NAME", "TYPE", "FINGERPRINT"];
+
+/// The payload of `fingerprint --json`.
+#[derive(Serialize)]
+struct FingerprintList {
+    modules: Vec<FingerprintRow>,
+    project_fingerprint: Option<String>,
+}
+
+/// One module, as `fingerprint --json` gives it.
+#[derive(Serialize)]
+struct FingerprintRow {
+    name: String,
+    #[serde(rename = "type")]
+    module_type: &'static str,
+    fingerprint: String,
+}
+
+/// What `fingerprint` answers: each module's fingerprint, in order of name,
+/// and the project's, as scheme fp1 (`docs/fingerprint.md`) defines them. A
+/// package with no VBA project has no modules and a `null` project
+/// fingerprint.
+///
+/// The rows are the modules', then one for the project, whose name is empty
+/// and whose type is `project`.
+pub fn fingerprint(opened: Opened) -> Result<Answer> {
+    let Opened::VbaProject(mut project) = opened else {
+        return Answer::rows(
+            FingerprintList {
+                modules: Vec::new(),
+                project_fingerprint: None,
+            },
+            FINGERPRINT_HEADERS,
+            Vec::new(),
+        );
+    };
+    let fingerprints = project.fingerprints()?;
+    let list = FingerprintList {
+        modules: fingerprints
+            .modules
+            .iter()
+            .map(|module| FingerprintRow {
+                name: module.name.clone(),
+                module_type: module.module_type.as_str(),
+                fingerprint: module.fingerprint.to_string(),
+            })
+            .collect(),
+        project_fingerprint: Some(fingerprints.project.to_string()),
+    };
+    let rows = list
+        .modules
+        .iter()
+        .map(|row| {
+            vec![
+                row.name.clone(),
+                row.module_type.to_owned(),
+                row.fingerprint.clone(),
+            ]
+        })
+        .chain(std::iter::once(vec![
+            String::new(),
+            "project".to_owned(),
+            fingerprints.project.to_string(),
+        ]))
+        .collect();
+    let answer = Answer::rows(list, FINGERPRINT_HEADERS, rows)?;
+    Ok(warn_of_assumed(answer, fingerprints.assumed_code_page))
+}
+
 /// `answer`, warning of the code page chosen for a project that records
 /// none, if one was.
 fn warn_of_assumed(answer: Answer, assumed: Option<AssumedCodePage>) -> Answer {

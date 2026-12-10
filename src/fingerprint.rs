@@ -1,0 +1,216 @@
+//! Fingerprint scheme fp1: a hash of a module, and of a whole VBA project,
+//! that does not change with whichever Office last saved the package.
+//!
+//! `docs/fingerprint.md` is the specification, frozen: what is hashed, in
+//! which bytes, and why. This module is one implementation of it. A change to
+//! what is hashed is scheme fp2, never an edit to fp1.
+
+use std::fmt;
+
+use sha2::{Digest, Sha256};
+
+use crate::code_page::AssumedCodePage;
+use crate::error::{Error, Result};
+use crate::info;
+use crate::modules::ModuleType;
+use crate::open::VbaProject;
+
+/// The tag every fp1 fingerprint is printed with.
+const SCHEME: &str = "fp1";
+
+/// The first field of a module fingerprint's input.
+const MODULE_DOMAIN: &[u8] = b"fp1 module";
+
+/// The first field of a project fingerprint's input.
+const PROJECT_DOMAIN: &[u8] = b"fp1 project";
+
+/// A fingerprint: a SHA-256 digest, printed as `fp1:` and its 64 lower-case
+/// hex digits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Fingerprint([u8; 32]);
+
+impl Fingerprint {
+    /// The digest.
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
+impl fmt::Display for Fingerprint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{SCHEME}:")?;
+        self.0.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
+    }
+}
+
+/// A VBA project's fingerprints.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fingerprints {
+    /// One per module, in order of name, as the project fingerprint takes
+    /// them, so that the order `dir` lists them in plays no part here
+    /// either.
+    pub modules: Vec<ModuleFingerprint>,
+    /// The project fingerprint.
+    pub project: Fingerprint,
+    /// The code page the project is read in, where it records none and
+    /// vbasplice had to choose one. Its sources are decoded in it, so a
+    /// wrong choice gives a different fingerprint.
+    pub assumed_code_page: Option<AssumedCodePage>,
+}
+
+/// One module's fingerprint, and what it is a fingerprint of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleFingerprint {
+    /// Its Unicode name, or its name where it has none.
+    pub name: String,
+    pub module_type: ModuleType,
+    pub fingerprint: Fingerprint,
+}
+
+impl VbaProject {
+    /// The fingerprint of every module, and of the project as a whole.
+    ///
+    /// A module whose source, or whose name where it has no Unicode name,
+    /// does not decode from the project's code page is refused: U+FFFD in
+    /// place of what did not decode could make two different modules give
+    /// one fingerprint.
+    pub fn fingerprints(&mut self) -> Result<Fingerprints> {
+        let modules = self.modules()?;
+        let mut fingerprints = Vec::new();
+        for module in modules.iter() {
+            let name = module.display_name();
+            if module.unicode_name().is_none() && name.contains(char::REPLACEMENT_CHARACTER) {
+                return Err(undecodable(&format!("the module {name}'s name")));
+            }
+            let source = modules.decode(&self.source(module)?);
+            if source.replaced {
+                return Err(undecodable(&format!("the module {name}'s source")));
+            }
+            fingerprints.push(ModuleFingerprint {
+                name: name.to_owned(),
+                module_type: module.module_type(),
+                fingerprint: self::module(name, module.module_type(), &source.text),
+            });
+        }
+        fingerprints.sort_by(|a, b| {
+            (a.name.as_bytes(), a.fingerprint.0).cmp(&(b.name.as_bytes(), b.fingerprint.0))
+        });
+        let references = self
+            .dir()?
+            .references
+            .iter()
+            .map(|reference| info::reference(reference, modules.encoding()))
+            .collect::<Result<Vec<_>>>()?;
+        let project = project(
+            &fingerprints
+                .iter()
+                .map(|module| (module.name.as_str(), module.fingerprint))
+                .collect::<Vec<_>>(),
+            &references
+                .iter()
+                .map(|reference| (reference.guid.as_deref(), reference.version.as_deref()))
+                .collect::<Vec<_>>(),
+        );
+        Ok(Fingerprints {
+            modules: fingerprints,
+            project,
+            assumed_code_page: modules.assumed_code_page(),
+        })
+    }
+}
+
+/// Why `what` gives no fingerprint.
+fn undecodable(what: &str) -> Error {
+    Error::refused(format!(
+        "{what} holds bytes that do not decode from the VBA project's code page, so \
+         it has no fingerprint: one taken over U+FFFD in their place could match a \
+         different module's; the get verb with --raw shows the bytes as they are stored"
+    ))
+}
+
+/// The fingerprint of a module: its name (the Unicode name, or the name
+/// where it has none), its type, and its source as text.
+///
+/// The source is normalised as the specification says: trailing NULs are
+/// trimmed, and CRLF and lone CR become LF. Its `Attribute` lines are kept.
+pub fn module(name: &str, module_type: ModuleType, source: &str) -> Fingerprint {
+    let source = normalise(source);
+    let mut input = Input::new(MODULE_DOMAIN);
+    input.field(name.as_bytes());
+    input.field(module_type.as_str().as_bytes());
+    input.field(source.as_bytes());
+    input.finish()
+}
+
+/// The fingerprint of a VBA project: its modules' names and fingerprints,
+/// and its references' GUIDs and `major.minor` versions, `None` where a
+/// reference does not say.
+///
+/// Modules are taken in order of name, and references in order of GUID then
+/// version, so the order a project lists them in plays no part. A GUID is
+/// taken in upper case and a version in lower case, because each is hex
+/// digits that a writer may spell in either.
+pub fn project(
+    modules: &[(&str, Fingerprint)],
+    references: &[(Option<&str>, Option<&str>)],
+) -> Fingerprint {
+    let mut modules = modules.to_vec();
+    modules.sort_by(|(a, a_fp), (b, b_fp)| (a.as_bytes(), a_fp.0).cmp(&(b.as_bytes(), b_fp.0)));
+    let mut references: Vec<(String, String)> = references
+        .iter()
+        .map(|(guid, version)| {
+            (
+                guid.unwrap_or_default().to_ascii_uppercase(),
+                version.unwrap_or_default().to_ascii_lowercase(),
+            )
+        })
+        .collect();
+    references.sort();
+    let mut input = Input::new(PROJECT_DOMAIN);
+    input.count(modules.len());
+    for (_, fingerprint) in &modules {
+        input.field(fingerprint.as_bytes());
+    }
+    input.count(references.len());
+    for (guid, version) in &references {
+        input.field(guid.as_bytes());
+        input.field(version.as_bytes());
+    }
+    input.finish()
+}
+
+/// A source with its trailing NULs trimmed and every line ending LF.
+fn normalise(source: &str) -> String {
+    source
+        .trim_end_matches('\0')
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+}
+
+/// What is hashed, as it is built.
+struct Input(Sha256);
+
+impl Input {
+    /// An input whose first field is `domain`, which keeps one kind of
+    /// input from ever being read as another.
+    fn new(domain: &[u8]) -> Self {
+        let mut input = Input(Sha256::new());
+        input.field(domain);
+        input
+    }
+
+    /// A field: its length in bytes, as a little-endian u64, then its bytes.
+    fn field(&mut self, bytes: &[u8]) {
+        self.count(bytes.len());
+        self.0.update(bytes);
+    }
+
+    /// A count, as a little-endian u64.
+    fn count(&mut self, count: usize) {
+        self.0.update((count as u64).to_le_bytes());
+    }
+
+    fn finish(self) -> Fingerprint {
+        Fingerprint(self.0.finalize().into())
+    }
+}

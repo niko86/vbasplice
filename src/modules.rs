@@ -116,6 +116,12 @@ impl Modules {
         self.assumed
     }
 
+    /// The code page's encoding, which every MBCS string of the project is
+    /// decoded through.
+    pub(crate) fn encoding(&self) -> &'static Encoding {
+        self.encoding
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &Module> {
         self.modules.iter()
     }

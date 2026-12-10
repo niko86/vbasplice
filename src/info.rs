@@ -131,7 +131,10 @@ fn is_srp(name: &str) -> bool {
 }
 
 /// A reference, decoded.
-fn reference(reference: &DirReference, encoding: &'static Encoding) -> Result<Reference> {
+pub(crate) fn reference(
+    reference: &DirReference,
+    encoding: &'static Encoding,
+) -> Result<Reference> {
     let mbcs = decode(encoding, &reference.name).into_owned();
     let name = match &reference.name_unicode {
         Some(unicode) => utf16(unicode, &format!("Unicode REFERENCENAME for {mbcs}"))?,

@@ -39,6 +39,10 @@ roxmltree = "0.21.1"
 # code page numbers to its encodings, so the mapping is not kept here.
 encoding_rs = "0.8.44"
 codepage = "0.1.3"
+# The hash of fingerprint scheme fp1 (`docs/fingerprint.md`): SHA-256 and
+# nothing else, so its defaults (`alloc`, and `oid` for ASN.1 identifiers)
+# are left out.
+sha2 = { version = "0.11.3", default-features = false }
 
 [features]
 # Test-only, and not part of the crate's interface. It exposes the
