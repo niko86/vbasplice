@@ -1,0 +1,85 @@
+# vbasplice
+
+A command-line tool that reads the VBA project inside an Office package without Office. It exists so that a caller can see and fingerprint a package's macros without opening Excel. Writing is a later concern.
+
+## Language
+
+### Containers
+
+**Package**:
+One OOXML file: a zip container of parts, such as an `.xlsm`, `.xlsb`, `.docm` or `.pptm`. A package a test holds as bytes, with no file under it, is still a package.
+_Avoid_: workbook, file, document
+
+**VBA project**:
+The compound file that holds a package's macros, reached from the package by a relationship. It can also be given on its own, outside any package.
+_Avoid_: macro project, vbaProject.bin, project file
+
+### Modules
+
+**Module**:
+One named unit of VBA in a VBA project: procedural, class, document or designer. A document module belongs to a sheet or to the workbook, and a designer module belongs to a form.
+_Avoid_: macro, component
+
+**Module stream**:
+The stream in a VBA project that holds one module's p-code followed by its source.
+_Avoid_: module file
+
+**Source**:
+A module's text as the VBA project stores it, including the `Attribute` lines the editor hides.
+_Avoid_: code, macro text
+
+**P-code**:
+The compiled form of a project's modules, which only the Office build that wrote it can use. The interoperable form is the source.
+_Avoid_: performance cache, compiled code
+
+**Locked**:
+Said of a VBA project that the editor will not show without a password. The lock belongs to the editor: the source is stored unencrypted either way.
+_Avoid_: protected, encrypted, password-protected
+
+**Reference**:
+A library a VBA project depends on, identified by its GUID and version. The path stored with it only records where one machine found the library, and it can name that machine's user.
+_Avoid_: library, dependency, import
+
+### Fingerprints
+
+**Fingerprint**:
+A hash of a module's source, name and type that does not change with whichever Office last saved the package. It is tagged with the version of the scheme that produced it.
+_Avoid_: checksum, digest, signature
+
+**Project fingerprint**:
+The fingerprint of a whole VBA project: its modules' fingerprints taken in order of name, together with its references. Where a module or reference sits in the project, and where a machine found a reference, play no part.
+_Avoid_: package hash, file hash
+
+### Writing (not yet built)
+
+**Stomp**:
+Replacing a module's source while keeping its p-code, so that an Office build matching the p-code still runs the old code. vbasplice never does this.
+_Avoid_: overwrite
+
+**Purge**:
+Removing the p-code from a VBA project so that every Office build compiles from source.
+_Avoid_: strip, clean
+
+### The contract
+
+**Answer**:
+What a verb comes back with: one result in two shapes, the JSON envelope's payload and the same facts as rows under column headers.
+_Avoid_: response, output, result
+
+**JSON envelope**:
+The single JSON document a `--json` command writes to stdout: `ok`, `schema_version`, the verb's payload and, on failure, `error` with a stable code.
+_Avoid_: response, wrapper
+
+**Exit code**:
+The small integer a command exits with, one per error code, published and frozen.
+_Avoid_: status, return code
+
+### Testing
+
+**Corpus**:
+The real-world packages the tests run over. They are kept outside the repository.
+_Avoid_: fixtures, samples
+
+**Fixture**:
+A small synthetic package or VBA project, built in code and committed for tests that run anywhere.
+_Avoid_: corpus, sample
