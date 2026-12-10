@@ -14,6 +14,8 @@ use serde::Serialize;
 
 use crate::error::{Error, Result};
 use crate::help::Topic;
+use crate::modules::Modules;
+use crate::open::Opened;
 
 /// What one verb found: the payload for the envelope and the same facts in
 /// the shape human output takes.
@@ -21,6 +23,7 @@ use crate::help::Topic;
 pub struct Answer {
     payload: serde_json::Value,
     shape: Shape,
+    warnings: Vec<String>,
 }
 
 /// The human form of an answer. Most verbs answer with rows under headers;
@@ -35,6 +38,9 @@ pub(crate) enum Shape {
         headers: &'static [&'static str],
         rows: Vec<Vec<String>>,
     },
+    /// Bytes, written as they are, whatever the style: with no terminator
+    /// added, and not necessarily UTF-8.
+    Bytes(Vec<u8>),
 }
 
 impl Answer {
@@ -63,6 +69,7 @@ impl Answer {
         Ok(Answer {
             payload: object(payload)?,
             shape: Shape::Rows { headers, rows },
+            warnings: Vec::new(),
         })
     }
 
@@ -72,7 +79,30 @@ impl Answer {
         Ok(Answer {
             payload: object(payload)?,
             shape: Shape::Line(line.into()),
+            warnings: Vec::new(),
         })
+    }
+
+    /// An answer whose human form is `bytes`, written as they are: no
+    /// terminator is added, and they need not be UTF-8.
+    pub fn bytes(payload: impl Serialize, bytes: Vec<u8>) -> Result<Self> {
+        Ok(Answer {
+            payload: object(payload)?,
+            shape: Shape::Bytes(bytes),
+            warnings: Vec::new(),
+        })
+    }
+
+    /// The same answer, with a warning: something the caller should know
+    /// that did not stop the verb. It goes to stderr, in either mode.
+    pub fn warn(mut self, warning: impl Into<String>) -> Self {
+        self.warnings.push(warning.into());
+        self
+    }
+
+    /// The warnings, in the order they were given.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     /// The payload, as the envelope flattens it.
@@ -131,4 +161,107 @@ struct Version {
 pub fn version() -> Result<Answer> {
     let version = env!("CARGO_PKG_VERSION");
     Answer::line(Version { version }, format!("vbasplice {version}"))
+}
+
+/// The columns of `modules`.
+const MODULE_HEADERS: &[&str] = &["NAME", "UNICODE NAME", "STREAM", "TYPE", "P-CODE"];
+
+/// The payload of `modules --json`.
+#[derive(Serialize)]
+struct ModuleList {
+    modules: Vec<ModuleRow>,
+}
+
+/// One module, as `modules --json` gives it.
+#[derive(Serialize)]
+struct ModuleRow {
+    name: String,
+    unicode_name: Option<String>,
+    stream_name: String,
+    #[serde(rename = "type")]
+    module_type: &'static str,
+    p_code: bool,
+}
+
+/// What `modules` answers: one row per module, in `dir` order. A package with
+/// no VBA project has none.
+pub fn modules(opened: Opened) -> Result<Answer> {
+    let modules = match opened {
+        Opened::VbaProject(mut project) => project.modules()?,
+        Opened::NoVbaProject => Modules::none(),
+    };
+    let list: Vec<ModuleRow> = modules
+        .iter()
+        .map(|module| ModuleRow {
+            name: module.name().to_owned(),
+            unicode_name: module.unicode_name().map(str::to_owned),
+            stream_name: module.stream_name().to_owned(),
+            module_type: module.module_type().as_str(),
+            p_code: module.has_p_code(),
+        })
+        .collect();
+    let rows = list
+        .iter()
+        .map(|row| {
+            vec![
+                row.name.clone(),
+                row.unicode_name.clone().unwrap_or_default(),
+                row.stream_name.clone(),
+                row.module_type.to_owned(),
+                match row.p_code {
+                    true => "yes",
+                    false => "no",
+                }
+                .to_owned(),
+            ]
+        })
+        .collect();
+    Answer::rows(ModuleList { modules: list }, MODULE_HEADERS, rows)
+}
+
+/// The payload of `get --json`.
+#[derive(Serialize)]
+struct ModuleSource {
+    module: String,
+    source: String,
+}
+
+/// What `get` answers: the source of the module named `name`, matched by its
+/// Unicode name without regard to case.
+///
+/// The source is printed as UTF-8, with its line endings as they are stored
+/// and its trailing NULs trimmed. Bytes that do not decode become U+FFFD, and
+/// the answer warns that they did. With `raw`, the human form is instead the
+/// decompressed bytes, untouched, which need not be UTF-8.
+pub fn get(opened: Opened, name: &str, raw: bool) -> Result<Answer> {
+    let Opened::VbaProject(mut project) = opened else {
+        return Err(Error::not_found(format!(
+            "the package has no VBA project, so it has no module named {name}"
+        )));
+    };
+    let modules = project.modules()?;
+    let module = modules.find(name)?;
+    let bytes = project.source(module)?;
+    let source = modules.decode(&bytes);
+    let replaced = source.replaced && !raw;
+    let payload = ModuleSource {
+        module: module.display_name().to_owned(),
+        source: source.text,
+    };
+    let answer = match raw {
+        true => Answer::bytes(payload, bytes)?,
+        false => {
+            let text = payload.source.clone().into_bytes();
+            Answer::bytes(payload, text)?
+        }
+    };
+    Ok(match replaced {
+        true => answer.warn(format!(
+            "some bytes of the module {}'s source do not decode from the project's \
+             code page, and are printed as U+FFFD; --raw gives the bytes as they \
+             are stored",
+            module.display_name()
+        )),
+        false => answer,
+    })
 }

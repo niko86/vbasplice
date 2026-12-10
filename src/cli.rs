@@ -2,6 +2,8 @@
 //! answered before clap runs.
 
 use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
+use std::path::PathBuf;
+
 use clap::{Parser, Subcommand};
 
 use vbasplice::help::Topic;
@@ -34,6 +36,32 @@ pub enum Command {
         /// What to explain.
         #[arg(value_name = "TOPIC", value_parser = topic())]
         topic: Topic,
+    },
+
+    /// List the modules of a package's VBA project, or of a VBA project on
+    /// its own, in the order the project gives them.
+    #[command(after_help = "Example:\n  vbasplice modules Book1.xlsm")]
+    Modules {
+        /// The package (.xlsm, .xlsb, .docm, .pptm) or VBA project to read.
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+    },
+
+    /// Print a module's source, as UTF-8 with its line endings as stored.
+    #[command(after_help = "Example:\n  vbasplice get Book1.xlsm Module1")]
+    Get {
+        /// The package (.xlsm, .xlsb, .docm, .pptm) or VBA project to read.
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+
+        /// The module, by its name, without regard to case.
+        #[arg(value_name = "MODULE")]
+        module: String,
+
+        /// Write the decompressed source as it is stored, in the project's
+        /// code page, rather than as UTF-8. Not with --json.
+        #[arg(long, conflicts_with = "json")]
+        raw: bool,
     },
 
     /// Print the version of vbasplice.

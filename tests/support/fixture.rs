@@ -58,8 +58,13 @@ pub struct Module {
     name: String,
     mbcs_name: Option<Vec<u8>>,
     unicode_name_record: bool,
+    unicode_name: Option<String>,
+    unicode_stream_name: Option<String>,
     source: Option<Vec<u8>>,
     p_code: Option<usize>,
+    read_only: bool,
+    private: bool,
+    hidden: bool,
 }
 
 impl Module {
@@ -69,8 +74,13 @@ impl Module {
             name: name.to_owned(),
             mbcs_name: None,
             unicode_name_record: true,
+            unicode_name: None,
+            unicode_stream_name: None,
             source: None,
             p_code: None,
+            read_only: false,
+            private: false,
+            hidden: false,
         }
     }
 
@@ -116,6 +126,41 @@ impl Module {
     /// Leave out `MODULENAMEUNICODE`, which is optional, as older writers do.
     pub fn without_unicode_name(mut self) -> Self {
         self.unicode_name_record = false;
+        self
+    }
+
+    /// What `MODULENAMEUNICODE` says, where it is not the name the module
+    /// was made with, which stays the name of its stream.
+    pub fn unicode_name(mut self, name: &str) -> Self {
+        self.unicode_name = Some(name.to_owned());
+        self
+    }
+
+    /// What the Unicode copy of `MODULESTREAMNAME` says, where it is not the
+    /// name of the stream, which stays the module's Unicode name: as a writer
+    /// that gets it wrong leaves it, so that only the MBCS name finds the
+    /// stream.
+    pub fn unicode_stream_name(mut self, name: &str) -> Self {
+        self.unicode_stream_name = Some(name.to_owned());
+        self
+    }
+
+    /// Mark the module read-only: `MODULEREADONLY`, which is optional.
+    pub fn read_only(mut self) -> Self {
+        self.read_only = true;
+        self
+    }
+
+    /// Mark the module private: `MODULEPRIVATE`, which is optional.
+    pub fn private(mut self) -> Self {
+        self.private = true;
+        self
+    }
+
+    /// Leave the module out of `PROJECT`, as a tool that hides a module from
+    /// the editor does. `dir` still lists it.
+    pub fn hidden(mut self) -> Self {
+        self.hidden = true;
         self
     }
 
@@ -286,6 +331,8 @@ pub struct Project {
     locked: bool,
     srp: Vec<usize>,
     purged: bool,
+    compat_version: bool,
+    dir: Option<Vec<u8>>,
 }
 
 impl Project {
@@ -306,6 +353,8 @@ impl Project {
             locked: false,
             srp: Vec::new(),
             purged: false,
+            compat_version: true,
+            dir: None,
         }
     }
 
@@ -353,6 +402,25 @@ impl Project {
         self
     }
 
+    /// Leave out `PROJECTCOMPATVERSION`, which is optional, as writers before
+    /// it was added do.
+    pub fn without_compat_version(mut self) -> Self {
+        self.compat_version = false;
+        self
+    }
+
+    /// `dir` as the builder writes it, decompressed: for a test to break.
+    pub fn decompressed_dir(&self) -> Vec<u8> {
+        self.dir()
+    }
+
+    /// Write `dir` as these bytes, compressed, in place of what the builder
+    /// would write.
+    pub fn with_dir(mut self, decompressed: Vec<u8>) -> Self {
+        self.dir = Some(decompressed);
+        self
+    }
+
     pub fn module_count(&self) -> usize {
         self.modules.len()
     }
@@ -389,7 +457,8 @@ impl Project {
         put(&mut file, "/PROJECTwm", &self.name_map());
         file.create_storage("/VBA").unwrap();
         put(&mut file, "/VBA/_VBA_PROJECT", &self.vba_project_stream());
-        put(&mut file, "/VBA/dir", &compress(&self.dir()));
+        let dir = self.dir.clone().unwrap_or_else(|| self.dir());
+        put(&mut file, "/VBA/dir", &compress(&dir));
         for module in &self.modules {
             let mut stream = invented(self.p_code_of(module));
             stream.extend(compress(&module.source_as_stored()));
@@ -429,7 +498,7 @@ impl Project {
             // The forms package, which a designer module's form belongs to.
             text.extend(b"Package={AC9F2F90-E877-11CE-9F68-00AA00574A4F}\r\n");
         }
-        for module in &self.modules {
+        for module in self.modules.iter().filter(|m| !m.hidden) {
             let (key, suffix): (&[u8], &[u8]) = match module.kind {
                 Kind::Procedural => (b"Module=", b""),
                 Kind::Class => (b"Class=", b""),
@@ -492,7 +561,9 @@ impl Project {
         let mut dir = Records::default();
         // PROJECTINFORMATION.
         dir.u32(0x0001, 1); // PROJECTSYSKIND: 32-bit Windows
-        dir.u32(0x004A, 2); // PROJECTCOMPATVERSION
+        if self.compat_version {
+            dir.u32(0x004A, 2); // PROJECTCOMPATVERSION
+        }
         dir.u32(0x0002, 0x0409); // PROJECTLCID
         dir.u32(0x0014, 0x0409); // PROJECTLCIDINVOKE
         dir.u16(0x0003, self.code_page); // PROJECTCODEPAGE
@@ -541,10 +612,12 @@ impl Project {
         for module in &self.modules {
             dir.record(0x0019, &module.mbcs()); // MODULENAME
             if module.unicode_name_record {
-                dir.record(0x0047, &utf16(&module.name));
+                let unicode_name = module.unicode_name.as_ref().unwrap_or(&module.name);
+                dir.record(0x0047, &utf16(unicode_name));
             }
             dir.record(0x001A, &module.mbcs()); // MODULESTREAMNAME
-            dir.record(0x0032, &utf16(&module.name)); // its Unicode copy
+            let unicode_stream_name = module.unicode_stream_name.as_ref().unwrap_or(&module.name);
+            dir.record(0x0032, &utf16(unicode_stream_name)); // its Unicode copy
             dir.record(0x001C, b""); // MODULEDOCSTRING
             dir.record(0x0048, b""); // its Unicode copy
             dir.u32(0x0031, self.p_code_of(module) as u32); // MODULEOFFSET
@@ -555,6 +628,12 @@ impl Project {
                 Kind::Class | Kind::Document | Kind::Designer => 0x0022,
             };
             dir.record(kind, b""); // MODULETYPE
+            if module.read_only {
+                dir.record(0x0025, b""); // MODULEREADONLY
+            }
+            if module.private {
+                dir.record(0x0028, b""); // MODULEPRIVATE
+            }
             dir.record(0x002B, b""); // terminator
         }
         dir.record(0x0010, b""); // terminator

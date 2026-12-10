@@ -8,7 +8,8 @@
 
 mod cli;
 
-use std::io::IsTerminal;
+use std::io::{ErrorKind, IsTerminal, Write};
+use std::path::Path;
 use std::process::ExitCode;
 
 use clap::Parser;
@@ -40,8 +41,23 @@ fn main() -> ExitCode {
 fn run(command: Command) -> vbasplice::Result<vbasplice::Answer> {
     match command {
         Command::Help { topic } => answer::topic(topic),
+        Command::Modules { file } => answer::modules(vbasplice::open(&read(&file)?)?),
+        Command::Get { file, module, raw } => {
+            answer::get(vbasplice::open(&read(&file)?)?, &module, raw)
+        }
         Command::Version => answer::version(),
     }
+}
+
+/// The bytes of the file at `path`: the one place vbasplice reads a file.
+fn read(path: &Path) -> vbasplice::Result<Vec<u8>> {
+    std::fs::read(path).map_err(|err| match err.kind() {
+        ErrorKind::NotFound => Error::not_found(format!(
+            "there is no file at {}; check the path",
+            path.display()
+        )),
+        _ => Error::unreadable(format!("{} cannot be read: {err}", path.display())),
+    })
 }
 
 /// Render what clap gave back instead of a command.
@@ -72,7 +88,10 @@ fn usage_message(err: &clap::Error) -> String {
 
 /// Put the two streams where they go and give back the exit code.
 fn write(rendered: Rendered) -> ExitCode {
-    print!("{}", rendered.stdout);
+    let mut stdout = std::io::stdout().lock();
+    let _ = stdout
+        .write_all(&rendered.stdout)
+        .and_then(|()| stdout.flush());
     eprint!("{}", rendered.stderr);
     ExitCode::from(rendered.exit)
 }
