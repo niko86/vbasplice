@@ -35,6 +35,9 @@ use vbasplice::compression::compress_for_fixtures as compress;
 /// The code page a project is in unless it says otherwise: Western European.
 pub const WINDOWS_1252: u16 = 1252;
 
+/// The locale a project is in unless it says otherwise: US English.
+pub const US_ENGLISH: u32 = 0x0409;
+
 /// How many bytes of invented p-code a module of a project that is not
 /// purged carries unless it says otherwise.
 pub const P_CODE: usize = 96;
@@ -164,6 +167,9 @@ impl Module {
         self.hidden = true;
         self
     }
+
+    /// The locale a project is in unless it says otherwise: US English.
+    pub const US_ENGLISH: u32 = 0x0409;
 
     /// How many bytes of invented p-code precede the source: `MODULEOFFSET`.
     pub fn p_code(mut self, bytes: usize) -> Self {
@@ -350,6 +356,7 @@ impl Reference {
 pub struct Project {
     name: String,
     code_page: u16,
+    lcid: u32,
     modules: Vec<Module>,
     references: Vec<Reference>,
     password: bool,
@@ -368,6 +375,7 @@ impl Project {
         Self {
             name: "VBAProject".to_owned(),
             code_page: WINDOWS_1252,
+            lcid: US_ENGLISH,
             modules: Vec::new(),
             references: vec![
                 Reference::vba(),
@@ -388,6 +396,13 @@ impl Project {
     pub fn name(mut self, name: &str) -> Self {
         assert!(name.is_ascii(), "a fixture project's name is ASCII");
         self.name = name.to_owned();
+        self
+    }
+
+    /// `PROJECTLCID` and `PROJECTLCIDINVOKE`: the locale of the machine
+    /// that saved the project.
+    pub fn lcid(mut self, lcid: u32) -> Self {
+        self.lcid = lcid;
         self
     }
 
@@ -623,8 +638,8 @@ impl Project {
         if self.compat_version {
             dir.u32(0x004A, 2); // PROJECTCOMPATVERSION
         }
-        dir.u32(0x0002, 0x0409); // PROJECTLCID
-        dir.u32(0x0014, 0x0409); // PROJECTLCIDINVOKE
+        dir.u32(0x0002, self.lcid); // PROJECTLCID
+        dir.u32(0x0014, self.lcid); // PROJECTLCIDINVOKE
         dir.u16(0x0003, self.code_page); // PROJECTCODEPAGE
         dir.record(0x0004, self.name.as_bytes()); // PROJECTNAME
         dir.record(0x0005, b""); // PROJECTDOCSTRING

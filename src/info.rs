@@ -12,8 +12,9 @@
 use crate::error::{Error, RESAVE, Result};
 use encoding_rs::Encoding;
 
+use crate::code_page::{self, AssumedCodePage};
 use crate::dir::{DirReference, Target};
-use crate::modules::{decode, encoding, utf16};
+use crate::modules::{decode, utf16};
 use crate::open::{Signatures, VbaProject};
 
 /// The storage that holds the modules and the caches.
@@ -28,8 +29,11 @@ const SRP: &str = "__SRP_";
 pub struct Info {
     /// `PROJECTNAME`, decoded from the code page.
     pub name: String,
-    /// `PROJECTCODEPAGE`.
+    /// `PROJECTCODEPAGE`: 0 where the project records none.
     pub code_page: u16,
+    /// The code page the project is read in, where it records none and
+    /// vbasplice had to choose one.
+    pub assumed_code_page: Option<AssumedCodePage>,
     /// How many modules `dir` lists.
     pub module_count: usize,
     /// The `Version` in `_VBA_PROJECT`: the Office build whose p-code the
@@ -79,11 +83,13 @@ impl VbaProject {
     /// What the project says about itself as a whole.
     pub fn info(&mut self) -> Result<Info> {
         let dir = self.dir()?;
-        let encoding = encoding(dir.code_page)?;
+        let code_page = code_page::resolve(&dir)?;
+        let encoding = code_page.encoding;
         let protection = protection(&self.required("PROJECT")?)?;
         Ok(Info {
             name: decode(encoding, &dir.name).into_owned(),
             code_page: dir.code_page,
+            assumed_code_page: code_page.assumed,
             module_count: dir.modules.len(),
             vba_project_version: self.vba_project_version()?,
             srp_stream_count: self

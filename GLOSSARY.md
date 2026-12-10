@@ -48,6 +48,10 @@ _Avoid_: performance cache, compiled code
 Said of a VBA project that the editor will not show without a password. The lock belongs to the editor: the source is stored unencrypted either way. A project can have a password and not be locked, when the password guards only its properties.
 _Avoid_: protected, encrypted, password-protected
 
+**Code page**:
+The character set a VBA project's text is stored in, such as 1252 for Western European or 1251 for Cyrillic, recorded in the project. A project that records 0 leaves it to whichever machine saved it, and vbasplice has to choose one.
+_Avoid_: encoding, charset
+
 **Reference**:
 A library a VBA project depends on, identified by its GUID and version. The path stored with it only records where one machine found the library, and it can name that machine's user.
 _Avoid_: library, dependency, import

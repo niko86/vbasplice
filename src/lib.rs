@@ -21,6 +21,7 @@
 //! See `GLOSSARY.md` for the vocabulary and `docs/adr/` for the decisions.
 
 pub mod answer;
+pub mod code_page;
 pub mod compression;
 pub mod crash;
 mod dir;

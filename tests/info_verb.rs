@@ -61,6 +61,7 @@ fn info_under_json_gives_every_field_and_hides_reference_paths() {
             "vba_project": {
                 "name": "Ledger",
                 "code_page": 1252,
+                "assumed_code_page": null,
                 "module_count": 2,
                 "vba_project_version": 0x00B2,
                 "srp_stream_count": 1,
@@ -150,4 +151,24 @@ fn a_package_with_no_vba_project_answers_a_null_vba_project() {
     let rendered = info(&bytes, false, TSV);
     assert_eq!(text(&rendered), "the package has no VBA project\n");
     assert_eq!(rendered.exit, 0);
+}
+
+#[test]
+fn info_reports_the_code_page_it_assumed_for_a_project_that_records_0() {
+    let bytes = project().code_page(0).lcid(0x0419).build();
+
+    let rendered = info(&bytes, false, JSON);
+
+    assert_eq!(json(&rendered)["vba_project"]["code_page"], 0);
+    assert_eq!(json(&rendered)["vba_project"]["assumed_code_page"], 1251);
+    assert!(
+        rendered.stderr.contains("reads it as 1251"),
+        "{}",
+        rendered.stderr
+    );
+    assert!(text(&info(&bytes, false, TSV)).contains("code page\t0, read as 1251\n"));
+    assert_eq!(
+        json(&info(&project().build(), false, JSON))["vba_project"]["assumed_code_page"],
+        serde_json::Value::Null
+    );
 }
