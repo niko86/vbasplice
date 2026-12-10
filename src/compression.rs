@@ -32,13 +32,19 @@ use crate::error::{Error, Result};
 const SIGNATURE: u8 = 0x01;
 
 /// The most bytes a chunk decompresses to, and the size of a raw chunk's data.
-const CHUNK: usize = 4096;
+const CHUNK_SIZE: usize = 4096;
+
+/// A chunk header's 12-bit CompressedChunkSize: the chunk's length less three.
+const SIZE_MASK: u16 = 0x0FFF;
+
+/// Where a chunk header keeps its CompressedChunkSignature.
+const SIGNATURE_MASK: u16 = 0x7000;
 
 /// A chunk header's 3-bit CompressedChunkSignature, in place.
 const CHUNK_SIGNATURE: u16 = 0b011 << 12;
 
 /// A chunk header's CompressedChunkFlag: set when the chunk is compressed.
-const COMPRESSED: u16 = 0x8000;
+const COMPRESSED_FLAG: u16 = 0x8000;
 
 /// Decompress a CompressedContainer ([MS-OVBA] 2.4.1.3.1).
 ///
@@ -72,24 +78,24 @@ pub fn decompress(container: &[u8]) -> Result<Vec<u8>> {
 fn decompress_chunk(container: &[u8], chunk_start: usize, out: &mut Vec<u8>) -> Result<usize> {
     let header = read_u16(container, chunk_start, container.len())
         .ok_or_else(|| corrupt(chunk_start, "the chunk header is cut short"))?;
-    if header & 0x7000 != CHUNK_SIGNATURE {
+    if header & SIGNATURE_MASK != CHUNK_SIGNATURE {
         return Err(corrupt(
             chunk_start,
             format_args!(
                 "the chunk signature is {:#05b}, not 0b011",
-                (header >> 12) & 0b111
+                (header & SIGNATURE_MASK) >> 12
             ),
         ));
     }
-    let size = usize::from(header & 0x0FFF) + 3;
+    let size = usize::from(header & SIZE_MASK) + 3;
     let data = chunk_start + 2;
 
-    if header & COMPRESSED == 0 {
+    if header & COMPRESSED_FLAG == 0 {
         let raw = container
-            .get(data..data + CHUNK)
+            .get(data..data + CHUNK_SIZE)
             .ok_or_else(|| corrupt(data, "the raw chunk is shorter than 4096 bytes"))?;
         out.extend_from_slice(raw);
-        return Ok(data + CHUNK);
+        return Ok(data + CHUNK_SIZE);
     }
 
     let end = container.len().min(chunk_start + size);
@@ -125,7 +131,7 @@ fn decompress_chunk(container: &[u8], chunk_start: usize, out: &mut Vec<u8>) -> 
                 }
                 current += 2;
             }
-            if out.len() - decompressed_start > CHUNK {
+            if out.len() - decompressed_start > CHUNK_SIZE {
                 return Err(corrupt(current, "the chunk decompresses past 4096 bytes"));
             }
         }
@@ -141,6 +147,8 @@ fn read_u16(bytes: &[u8], at: usize, end: usize) -> Option<u16> {
     }
 }
 
+/// The error for a container that is not well formed: `what` was wrong, and
+/// `at` is the byte of the container where reading found it.
 fn corrupt(at: usize, what: impl Display) -> Error {
     Error::unreadable(format!(
         "the compressed data is corrupt at byte {at}: {what}"
@@ -180,7 +188,7 @@ fn unpack_copy_token(token: u16, difference: usize) -> (usize, usize) {
 pub(crate) fn compress(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(1 + data.len() + data.len() / 8 + 2);
     out.push(SIGNATURE);
-    for chunk in data.chunks(CHUNK) {
+    for chunk in data.chunks(CHUNK_SIZE) {
         compress_chunk(chunk, &mut out);
     }
     out
@@ -191,7 +199,7 @@ pub(crate) fn compress(data: &[u8]) -> Vec<u8> {
 /// padded to 4096 bytes, if it does not.
 fn compress_chunk(chunk: &[u8], out: &mut Vec<u8>) {
     let chunk_start = out.len();
-    let end = chunk_start + 2 + CHUNK;
+    let end = chunk_start + 2 + CHUNK_SIZE;
     out.extend([0, 0]);
 
     // The spec's CompressedCurrent is `out.len()`, except that where a token
@@ -232,7 +240,7 @@ fn compress_chunk(chunk: &[u8], out: &mut Vec<u8>) {
         out.resize(end, 0);
     }
     let size = (out.len() - chunk_start - 3) as u16;
-    let flag = if compressed { COMPRESSED } else { 0 };
+    let flag = if compressed { COMPRESSED_FLAG } else { 0 };
     let header = size | CHUNK_SIGNATURE | flag;
     out[chunk_start..chunk_start + 2].copy_from_slice(&header.to_le_bytes());
 }
@@ -391,6 +399,36 @@ mod tests {
         padded.resize(4096, 0);
         assert_eq!(compress(&noise)[1..3], RAW_HEADER);
         assert_eq!(round_trip(&noise), padded);
+    }
+
+    /// `count` bytes in which no three in a row occur twice, so the matcher
+    /// finds nothing in them: pairs that spell a counter, the high byte from
+    /// 0x80 up and the low byte below 0x80, so that any three bytes in a row
+    /// pin down which pair they start in or end in.
+    fn unrepeating(count: usize) -> Vec<u8> {
+        (0..count.div_ceil(2))
+            .flat_map(|n| [0x80 + (n / 128) as u8, (n % 128) as u8])
+            .take(count)
+            .collect()
+    }
+
+    #[test]
+    fn a_copy_token_that_would_end_one_byte_past_the_chunk_sends_the_chunk_raw() {
+        // 3638 literals, then a copy of their first three bytes, put 455 flag
+        // bytes and 3640 bytes of tokens after the 2-byte header: 4097 bytes,
+        // one short of the chunk's 4098. The next token is a copy of three
+        // more, which has room for one of its two bytes, so (2.4.1.3.9) the
+        // chunk is full, and is stored raw.
+        let literals = unrepeating(3638);
+        let mut data = literals.clone();
+        data.extend_from_slice(&literals[..3]);
+        data.extend_from_slice(&literals[100..103]);
+
+        let container = compress(&data);
+        assert_eq!(container[1..3], RAW_HEADER);
+        let mut padded = data;
+        padded.resize(4096, 0);
+        assert_eq!(decompress(&container).unwrap(), padded);
     }
 
     #[test]
