@@ -4,7 +4,7 @@ Reads the VBA project inside an Office package (`xl/vbaProject.bin` in an `.xlsm
 
 Early days: what the tool covers is being settled in the issues. So far it reads:
 
-- **`vbasplice modules FILE`** lists the modules of a package's VBA project, or of a VBA project given on its own, in the order the project gives them: name, Unicode name, stream, type (procedural, class, document or designer) and whether it carries p-code. A package without macros lists none.
+- **`vbasplice modules FILE`** lists the modules of a package's VBA project, or of a VBA project given on its own, in the order the project gives them: name, Unicode name, stream, type (procedural, class, document or designer) and whether it carries p-code. A package with no VBA project lists none.
 - **`vbasplice get FILE MODULE`** prints a module's source as UTF-8, with its line endings as stored. The module is matched by its Unicode name, without regard to case. Bytes that do not decode from the project's code page are printed as U+FFFD, with a warning on stderr. `--raw` writes the decompressed source exactly as it is stored instead.
 
 ## The contract
@@ -12,7 +12,8 @@ Early days: what the tool covers is being settled in the issues. So far it reads
 Every command speaks the same contract as xlsplice's.
 
 - **`--json` writes one JSON envelope to stdout and nothing else.** It leads with `ok` and `schema_version`, then carries the verb's own fields, or on failure an `error` with a stable `code` and a `message` that names the fix. Changes to the envelope are additive: ignore a field, or an `error.code`, you do not recognise.
-- **Without `--json`, an answer is rows under column headers.** On a terminal they are an aligned table under its header; in a pipe they are tab-separated fields with no header. That layout is for people, may change, and is not the stable interface: `--json` is.
+- **Without `--json`, an answer is rows under column headers.** On a terminal they are an aligned table under its header; in a pipe they are tab-separated fields with no header. That layout is for people, may change, and is not the stable interface: `--json` is. The exception is `get`, whose answer is a module's source, written as it is, the same on a terminal and in a pipe.
+- **Warnings go to stderr** as `warning: ` and the message, with `--json` or without it, and do not change the exit code.
 - **A failure without `--json` says nothing on stdout** and writes `error: ` and the message to stderr.
 
 `vbasplice help json` and `vbasplice help exit-codes` say the same from the binary.

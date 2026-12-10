@@ -236,7 +236,9 @@ struct ModuleSource {
 pub fn get(opened: Opened, name: &str, raw: bool) -> Result<Answer> {
     let Opened::VbaProject(mut project) = opened else {
         return Err(Error::not_found(format!(
-            "the package has no VBA project, so it has no module named {name}"
+            "the package has no VBA project, so it has no module named {name}; give \
+             vbasplice the copy that holds the VBA project, such as the .xlsm rather \
+             than an .xlsx saved from it"
         )));
     };
     let modules = project.modules()?;

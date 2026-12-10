@@ -56,7 +56,10 @@ fn read(path: &Path) -> vbasplice::Result<Vec<u8>> {
             "there is no file at {}; check the path",
             path.display()
         )),
-        _ => Error::unreadable(format!("{} cannot be read: {err}", path.display())),
+        _ => Error::unreadable(format!(
+            "{} cannot be read: {err}; check that it is a file and that you may read it",
+            path.display()
+        )),
     })
 }
 

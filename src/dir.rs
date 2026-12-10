@@ -12,7 +12,7 @@
 //! it is procedural. A record the walker needs that is missing, or one cut
 //! short, makes the project unreadable.
 
-use crate::error::{Error, Result};
+use crate::error::{Error, RESAVE, Result};
 
 /// `PROJECTCODEPAGE`.
 const CODE_PAGE: u16 = 0x0003;
@@ -207,7 +207,7 @@ fn wrong_size(record: &Record<'_>, size: usize) -> Error {
 /// The error for a `dir` that breaks [MS-OVBA] 2.3.4.2.
 fn malformed(what: impl std::fmt::Display) -> Error {
     Error::unreadable(format!(
-        "the VBA project's dir stream is malformed: {what}. The project may be \
-         damaged; if Office opens it, save a copy from Office and read that"
+        "the VBA project's dir stream is malformed: {what}, so the project is \
+         damaged; {RESAVE}"
     ))
 }

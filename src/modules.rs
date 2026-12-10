@@ -19,7 +19,7 @@ use encoding_rs::{Encoding, UTF_16BE, UTF_16LE};
 
 use crate::compression::decompress;
 use crate::dir::{self, DirModule};
-use crate::error::{Error, Result};
+use crate::error::{Error, RESAVE, Result};
 use crate::open::VbaProject;
 
 /// What kind of module one is.
@@ -111,10 +111,6 @@ impl Modules {
         self.modules.iter()
     }
 
-    pub fn len(&self) -> usize {
-        self.modules.len()
-    }
-
     pub fn is_empty(&self) -> bool {
         self.modules.is_empty()
     }
@@ -176,7 +172,14 @@ pub struct Source {
 impl VbaProject {
     /// The project's modules, in `dir` order.
     pub fn modules(&mut self) -> Result<Modules> {
-        let dir = dir::parse(&decompress(&self.required("VBA/dir")?)?)?;
+        let dir = decompress(&self.required("VBA/dir")?).map_err(|err| {
+            Error::unreadable(format!(
+                "the VBA project's dir stream cannot be read: {}, so the project is \
+                 damaged; {RESAVE}",
+                err.message()
+            ))
+        })?;
+        let dir = dir::parse(&dir)?;
         let encoding = encoding(dir.code_page)?;
         let declared = declared(&self.required("PROJECT")?);
         let modules = dir
@@ -203,7 +206,8 @@ impl VbaProject {
         })?;
         decompress(compressed).map_err(|err| {
             Error::unreadable(format!(
-                "the module {}'s source cannot be read: {}",
+                "the module {}'s source cannot be read: {}, so the project is \
+                 damaged; {RESAVE}",
                 module.display_name(),
                 err.message()
             ))
@@ -224,7 +228,7 @@ impl VbaProject {
         &self,
         module: &DirModule,
         encoding: &'static Encoding,
-        declared: &[(Declared, Vec<u8>)],
+        declared: &[Declaration],
     ) -> Result<Module> {
         let name = decode(encoding, &module.name).into_owned();
         let unicode_name = module
@@ -266,19 +270,17 @@ impl VbaProject {
     }
 }
 
-/// What a `PROJECT` line says a module is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Declared {
-    Module,
-    Class,
-    Document,
-    BaseClass,
+/// A `PROJECT` line that lists a module: the type it gives and the module's
+/// MBCS name.
+struct Declaration {
+    module_type: ModuleType,
+    name: Vec<u8>,
 }
 
-/// The modules `PROJECT` lists ([MS-OVBA] 2.3.1.3), each with its MBCS name.
-/// The lines that list them come before the first section, `[Host Extender
-/// Info]`, and a line this has no use for is passed over.
-fn declared(project: &[u8]) -> Vec<(Declared, Vec<u8>)> {
+/// The modules `PROJECT` lists ([MS-OVBA] 2.3.1.3). The lines that list them
+/// come before the first section, `[Host Extender Info]`, and a line this has
+/// no use for is passed over.
+fn declared(project: &[u8]) -> Vec<Declaration> {
     project
         .split(|&byte| byte == b'\n')
         .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
@@ -286,51 +288,48 @@ fn declared(project: &[u8]) -> Vec<(Declared, Vec<u8>)> {
         .filter_map(|line| {
             let equals = line.iter().position(|&byte| byte == b'=')?;
             let (key, value) = (&line[..equals], &line[equals + 1..]);
-            let declared = match key {
-                b"Module" => Declared::Module,
-                b"Class" => Declared::Class,
-                b"BaseClass" => Declared::BaseClass,
-                b"Document" => Declared::Document,
+            let module_type = match key {
+                b"Module" => ModuleType::Procedural,
+                b"Class" => ModuleType::Class,
+                b"BaseClass" => ModuleType::Designer,
+                b"Document" => ModuleType::Document,
                 _ => return None,
             };
             // A document module's line ends `/&H` and its version.
-            let name = match declared {
-                Declared::Document => value.split(|&byte| byte == b'/').next()?,
+            let name = match module_type {
+                ModuleType::Document => value.split(|&byte| byte == b'/').next()?,
                 _ => value,
             };
-            Some((declared, name.to_vec()))
+            Some(Declaration {
+                module_type,
+                name: name.to_vec(),
+            })
         })
         .collect()
 }
 
 /// A module's type, from `dir`'s `MODULETYPE` and `PROJECT`'s line for it.
-fn module_type(
-    module: &DirModule,
-    name: &str,
-    declared: &[(Declared, Vec<u8>)],
-) -> Result<ModuleType> {
+fn module_type(module: &DirModule, name: &str, declared: &[Declaration]) -> Result<ModuleType> {
     let line = declared
         .iter()
-        .find(|(_, mbcs)| mbcs.eq_ignore_ascii_case(&module.name))
-        .map(|(declared, _)| *declared);
+        .find(|line| line.name.eq_ignore_ascii_case(&module.name))
+        .map(|line| line.module_type);
     match (module.procedural, line) {
-        (true, None | Some(Declared::Module)) => Ok(ModuleType::Procedural),
-        (false, Some(Declared::Class)) => Ok(ModuleType::Class),
-        (false, Some(Declared::Document)) => Ok(ModuleType::Document),
-        (false, Some(Declared::BaseClass)) => Ok(ModuleType::Designer),
+        (true, None | Some(ModuleType::Procedural)) => Ok(ModuleType::Procedural),
+        (false, Some(ModuleType::Procedural)) => Err(Error::unreadable(format!(
+            "the dir stream says the module {name} is not procedural, but the PROJECT \
+             stream declares it procedural, so the project is malformed; {RESAVE}"
+        ))),
+        (false, Some(module_type)) => Ok(module_type),
         (false, None) => Err(Error::unreadable(format!(
             "the module {name} is not procedural, and the PROJECT stream does not \
              say whether it is a class, document or designer module, so the project \
-             is malformed; it may have been hidden from the editor. If Office opens \
-             it, save a copy from Office and read that"
+             is malformed; it may have been hidden from the editor. {RESAVE}"
         ))),
-        (procedural, Some(declared)) => Err(Error::unreadable(format!(
-            "the dir stream says the module {name} is {}, but the PROJECT stream \
-             declares it {declared:?}, so the project is malformed; {RESAVE}",
-            match procedural {
-                true => "procedural",
-                false => "not procedural",
-            }
+        (true, Some(module_type)) => Err(Error::unreadable(format!(
+            "the dir stream says the module {name} is procedural, but the PROJECT \
+             stream declares it a {} module, so the project is malformed; {RESAVE}",
+            module_type.as_str()
         ))),
     }
 }
@@ -372,6 +371,3 @@ fn utf16(bytes: &[u8], name: &str, what: &str) -> Result<String> {
         .collect();
     String::from_utf16(&units).map_err(|_| malformed())
 }
-
-/// What every message about a damaged project ends with: the fix.
-const RESAVE: &str = "if Office opens it, save a copy from Office and read that";
