@@ -13,6 +13,10 @@
 
 use std::fmt;
 
+/// What every message about a damaged package or VBA project ends with: the
+/// fix.
+pub(crate) const RESAVE: &str = "if Office opens it, save a copy from Office and read that";
+
 /// The exit code of a successful command.
 pub const EXIT_SUCCESS: u8 = 0;
 

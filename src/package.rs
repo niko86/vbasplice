@@ -19,7 +19,7 @@ use std::io::{Cursor, Read};
 use roxmltree::Document;
 use zip::ZipArchive;
 
-use crate::error::{Error, Result};
+use crate::error::{Error, RESAVE, Result};
 
 /// The relationship types of the package's main document: transitional, as
 /// Office writes every package that can hold macros, and strict, which a
@@ -35,9 +35,6 @@ const VBA_PROJECT: &str = "http://schemas.microsoft.com/office/2006/relationship
 /// The package root, as the owner of a set of relationships. It is not a
 /// part, so it is named by no path at all.
 const PACKAGE_ROOT: &str = "";
-
-/// What every message about a damaged package ends with: the fix.
-const RESAVE: &str = "if Office opens it, save a copy from Office and read that";
 
 /// The package's VBA project, if it has one: the part it is in, named as
 /// the container stores it, and its bytes.

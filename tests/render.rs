@@ -2,7 +2,18 @@
 //! what it exits with, asked of `render` without a process.
 
 use vbasplice::render::crash;
-use vbasplice::{Answer, Error, ErrorCode, JsonStyle, OutputMode, TextStyle, render};
+use vbasplice::{Answer, Error, ErrorCode, JsonStyle, OutputMode, Rendered, TextStyle, render};
+
+/// stdout as text, which every answer here is.
+trait StdoutText {
+    fn stdout_text(&self) -> String;
+}
+
+impl StdoutText for Rendered {
+    fn stdout_text(&self) -> String {
+        String::from_utf8(self.stdout.clone()).expect("stdout is UTF-8")
+    }
+}
 
 #[test]
 fn a_failure_under_json_is_the_envelope_with_its_code_and_stderr_stays_clean() {
@@ -12,7 +23,7 @@ fn a_failure_under_json_is_the_envelope_with_its_code_and_stderr_stays_clean() {
     );
 
     assert_eq!(
-        rendered.stdout,
+        rendered.stdout_text(),
         "{\"ok\":false,\"schema_version\":1,\
          \"error\":{\"code\":\"not_found\",\"message\":\"no module named 'Module9'\"}}\n"
     );
@@ -27,7 +38,7 @@ fn a_failure_in_text_leaves_the_data_channel_empty_and_says_so_on_stderr() {
         OutputMode::Text(TextStyle::Tsv),
     );
 
-    assert_eq!(rendered.stdout, "");
+    assert_eq!(rendered.stdout_text(), "");
     assert_eq!(rendered.stderr, "error: not a compound file\n");
     assert_eq!(rendered.exit, 5);
 }
@@ -54,7 +65,7 @@ fn an_answer_under_json_is_its_payload_in_the_envelope_and_exits_zero() {
     let rendered = render(Ok(modules()), OutputMode::Json(JsonStyle::Compact));
 
     assert_eq!(
-        rendered.stdout,
+        rendered.stdout_text(),
         "{\"ok\":true,\"schema_version\":1,\"modules\":[\
          {\"name\":\"Module1\",\"type\":\"procedural\"},\
          {\"name\":\"ThisWorkbook\",\"type\":\"document\"}]}\n"
@@ -68,7 +79,7 @@ fn an_answer_on_a_terminal_is_a_table_padded_under_its_headers() {
     let rendered = render(Ok(modules()), OutputMode::Text(TextStyle::Table));
 
     assert_eq!(
-        rendered.stdout,
+        rendered.stdout_text(),
         "NAME          TYPE\n\
          Module1       procedural\n\
          ThisWorkbook  document\n"
@@ -82,7 +93,7 @@ fn an_answer_in_a_pipe_is_tab_separated_with_no_header() {
     let rendered = render(Ok(modules()), OutputMode::Text(TextStyle::Tsv));
 
     assert_eq!(
-        rendered.stdout,
+        rendered.stdout_text(),
         "Module1\tprocedural\nThisWorkbook\tdocument\n"
     );
 }
@@ -115,11 +126,11 @@ fn no_rows_leaves_the_header_alone_on_a_terminal_and_nothing_in_a_pipe() {
     let empty = || Answer::rows(serde_json::json!({"modules": []}), &HEADERS, Vec::new()).unwrap();
 
     assert_eq!(
-        render(Ok(empty()), OutputMode::Text(TextStyle::Table)).stdout,
+        render(Ok(empty()), OutputMode::Text(TextStyle::Table)).stdout_text(),
         "NAME  TYPE\n"
     );
     assert_eq!(
-        render(Ok(empty()), OutputMode::Text(TextStyle::Tsv)).stdout,
+        render(Ok(empty()), OutputMode::Text(TextStyle::Tsv)).stdout_text(),
         ""
     );
 }
@@ -137,7 +148,7 @@ fn a_crash_under_json_carries_the_envelope_and_still_reports_on_stderr() {
 
     assert_eq!(rendered.exit, 1);
     assert_eq!(
-        rendered.stdout,
+        rendered.stdout_text(),
         "{\"ok\":false,\"schema_version\":1,\"error\":{\"code\":\"internal\",\
          \"message\":\"internal error at src/dir.rs:42: a record that is not there. \
          This is a bug in vbasplice; please report it with the command you ran.\"}}\n"
@@ -156,7 +167,7 @@ fn a_crash_in_text_says_nothing_on_stdout() {
     let rendered = crash(None, "panicked", OutputMode::Text(TextStyle::Tsv));
 
     assert_eq!(rendered.exit, 1);
-    assert_eq!(rendered.stdout, "");
+    assert_eq!(rendered.stdout_text(), "");
     assert!(
         rendered
             .stderr
@@ -188,8 +199,8 @@ fn json_is_asked_for_and_the_terminal_decides_the_style_within_it() {
 
 #[test]
 fn a_pretty_envelope_is_indented_and_says_what_a_compact_one_says() {
-    let pretty = render(Ok(modules()), OutputMode::Json(JsonStyle::Pretty)).stdout;
-    let compact = render(Ok(modules()), OutputMode::Json(JsonStyle::Compact)).stdout;
+    let pretty = render(Ok(modules()), OutputMode::Json(JsonStyle::Pretty)).stdout_text();
+    let compact = render(Ok(modules()), OutputMode::Json(JsonStyle::Compact)).stdout_text();
 
     assert!(
         pretty.starts_with("{\n  \"ok\": true,\n  \"schema_version\": 1,"),
@@ -208,7 +219,7 @@ fn a_line_is_the_same_line_in_either_text_style() {
         let answer =
             Answer::line(serde_json::json!({"version": "0.1.0"}), "vbasplice 0.1.0").unwrap();
         assert_eq!(
-            render(Ok(answer), OutputMode::Text(style)).stdout,
+            render(Ok(answer), OutputMode::Text(style)).stdout_text(),
             "vbasplice 0.1.0\n"
         );
     }

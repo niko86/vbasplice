@@ -61,10 +61,10 @@ fn every_failure_exits_with_its_number_and_names_its_code_in_either_shape() {
 
         assert_eq!(json.exit, exit, "{name} under --json");
         assert_eq!(text.exit, exit, "{name} in text");
+        let envelope = String::from_utf8(json.stdout).unwrap();
         assert!(
-            json.stdout.contains(&format!("\"code\":\"{name}\"")),
-            "{}",
-            json.stdout
+            envelope.contains(&format!("\"code\":\"{name}\"")),
+            "{envelope}"
         );
     }
 }

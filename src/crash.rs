@@ -21,7 +21,7 @@ pub fn install(mode: OutputMode) {
         let what = info.payload_as_str().unwrap_or("panicked");
 
         let rendered = render::crash(at, what, mode);
-        print!("{}", rendered.stdout);
+        let _ = std::io::stdout().write_all(&rendered.stdout);
         eprint!("{}", rendered.stderr);
         let _ = std::io::stdout().flush();
         std::process::exit(i32::from(rendered.exit));

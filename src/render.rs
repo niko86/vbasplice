@@ -64,8 +64,11 @@ impl TextStyle {
 pub struct Rendered {
     /// The data channel. Under `--json` it is exactly one envelope; in text it
     /// is the answer, or nothing at all when the answer has nothing to say.
-    pub stdout: String,
-    /// The diagnostic channel: a failure in text mode, and nothing otherwise.
+    /// It is bytes rather than text because an answer may be bytes as they
+    /// were stored, which need not be UTF-8: `get --raw`.
+    pub stdout: Vec<u8>,
+    /// The diagnostic channel: a failure in text mode, an answer's warnings
+    /// in either mode, and nothing otherwise.
     pub stderr: String,
     /// The frozen exit code for the outcome.
     pub exit: u8,
@@ -74,28 +77,38 @@ pub struct Rendered {
 /// Render what a verb came back with.
 ///
 /// The two streams stay apart: under `--json` the envelope is all there is
-/// and stderr is silent, and in text a failure says nothing on
-/// stdout, so a caller reading either stream reads one thing only. A success
-/// exits 0, and a failure exits with its code from the frozen table.
+/// on stdout and a failure says nothing on stderr, and in text a failure says
+/// nothing on stdout, so a caller reading either stream reads one thing only.
+/// An answer's warnings are diagnostics, and go to stderr in either mode. A
+/// success exits 0, and a failure exits with its code from the frozen table.
 pub fn render(outcome: Result<Answer>, mode: OutputMode) -> Rendered {
     match outcome {
         Ok(answer) => Rendered {
             stdout: match mode {
                 OutputMode::Json(style) => {
-                    terminated(&Envelope::success(answer.payload()).render(style))
+                    terminated(&Envelope::success(answer.payload()).render(style)).into_bytes()
                 }
-                OutputMode::Text(style) => terminated(&lay_out(style, answer.shape())),
+                // Bytes go out as they are, with no terminator added: they
+                // are a module's source, whose line endings are its own.
+                OutputMode::Text(style) => match answer.shape() {
+                    Shape::Bytes(bytes) => bytes.clone(),
+                    shape => terminated(&lay_out(style, shape)).into_bytes(),
+                },
             },
-            stderr: String::new(),
+            stderr: answer
+                .warnings()
+                .iter()
+                .map(|warning| format!("warning: {warning}\n"))
+                .collect(),
             exit: EXIT_SUCCESS,
         },
         Err(error) => {
             let (stdout, stderr) = match mode {
                 OutputMode::Json(style) => (
-                    terminated(&Envelope::failure(&error).render(style)),
+                    terminated(&Envelope::failure(&error).render(style)).into_bytes(),
                     String::new(),
                 ),
-                OutputMode::Text(_) => (String::new(), diagnostic(&error)),
+                OutputMode::Text(_) => (Vec::new(), diagnostic(&error)),
             };
             Rendered {
                 stdout,
@@ -121,6 +134,8 @@ fn terminated(text: &str) -> String {
 fn lay_out(style: TextStyle, shape: &Shape) -> String {
     let (headers, rows) = match shape {
         Shape::Line(line) => return line.clone(),
+        // `render` writes bytes itself; this is only for completeness.
+        Shape::Bytes(bytes) => return String::from_utf8_lossy(bytes).into_owned(),
         Shape::Rows { headers, rows } => (headers, rows),
     };
     let lines: Vec<String> = match style {

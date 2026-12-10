@@ -77,6 +77,11 @@ impl VbaProject {
             })?;
         Ok(bytes)
     }
+
+    /// Whether the project holds a stream at `path`, from its root.
+    pub(crate) fn has_stream(&self, path: &str) -> bool {
+        self.file.is_stream(path)
+    }
 }
 
 impl fmt::Debug for VbaProject {
