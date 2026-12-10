@@ -22,3 +22,24 @@ clap = { version = "4.6.6", default-features = false, features = [
 ] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
+
+[features]
+# Test-only, and not part of the crate's interface. It exposes the
+# crate-private compressor to the fixture builder in
+# `tests/support/fixture.rs`, and nothing else. Only the dev-dependency on this
+# crate below switches it on, so an ordinary `cargo build` or `cargo install`
+# never sees it. Anything that turns it on by hand (`--all-features`, or
+# another crate naming it) gets a compressor Excel has not yet been seen to
+# accept, behind a name that says it is for fixtures.
+fixtures = []
+
+[dev-dependencies]
+# This crate again, with `fixtures` on, so that the integration tests can build
+# compressed streams with the codec's own compressor.
+vbasplice = { path = ".", features = ["fixtures"] }
+# The container a VBA project is: pinned exactly, as ADR-0001 says.
+cfb = "=0.17.0"
+# The package a VBA project sits in, as xlsplice has it.
+zip = { version = "8.6.0", default-features = false, features = [
+    "deflate-flate2-zlib-rs",
+] }

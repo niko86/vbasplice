@@ -179,11 +179,8 @@ fn unpack_copy_token(token: u16, difference: usize) -> (usize, usize) {
 /// Compress `data` into a CompressedContainer, by the spec's pseudocode
 /// ([MS-OVBA] 2.4.1.3.6).
 #[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the fixture builder and the write path will call it"
-    )
+    not(any(test, feature = "fixtures")),
+    expect(dead_code, reason = "the write path will call it")
 )]
 pub(crate) fn compress(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(1 + data.len() + data.len() / 8 + 2);
@@ -192,6 +189,18 @@ pub(crate) fn compress(data: &[u8]) -> Vec<u8> {
         compress_chunk(chunk, &mut out);
     }
     out
+}
+
+/// [`compress`], for the fixture builder in `tests/support/fixture.rs` and
+/// nothing else.
+///
+/// The `fixtures` feature that brings it in is switched on only by this
+/// crate's dev-dependency on itself, so no build of the library or the binary
+/// has it, and the compressor stays private to everything but the tests.
+#[cfg(feature = "fixtures")]
+#[doc(hidden)]
+pub fn compress_for_fixtures(data: &[u8]) -> Vec<u8> {
+    compress(data)
 }
 
 /// Compressing a DecompressedChunk ([MS-OVBA] 2.4.1.3.7): append one chunk,
