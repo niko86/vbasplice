@@ -112,15 +112,15 @@ fn exit_codes() -> String {
   {EXIT_SUCCESS:<5}{:<13}The command succeeded.
 {rows}
 
-The `error.code` in the JSON envelope is the name in the second column, so a
-caller may read either. A failure says what went wrong in `error.message`, or
+The error.code in the JSON envelope is the name in the second column, so a
+caller may read either. A failure says what went wrong in error.message, or
 on stderr without --json; the code says only which kind of failure it was.
 
 The table is frozen. Codes may be added, never removed and never renumbered,
 so a consumer must tolerate a code it does not recognise: treat any non-zero
-code it does not know as a failure, and read `error.message` for what went
+code it does not know as a failure, and read error.message for what went
 wrong.
 ",
-        "",
+        "—",
     )
 }

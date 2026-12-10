@@ -22,7 +22,18 @@ fn only_the_binary_reaches_for_the_filesystem() {
             continue;
         }
         let source = std::fs::read_to_string(&entry).unwrap();
-        for forbidden in ["std::fs", "File::open", "File::create"] {
+        for forbidden in [
+            "std::fs",
+            "fs::",
+            "{fs",
+            " fs,",
+            "File::",
+            "OpenOptions",
+            "read_dir",
+            ".exists()",
+            ".metadata()",
+            "canonicalize",
+        ] {
             assert!(
                 !source.contains(forbidden),
                 "src/{name} names {forbidden}; the library works on &[u8], and only the binary reads files"

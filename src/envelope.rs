@@ -43,7 +43,7 @@ struct ErrorBody<'a> {
     message: &'a str,
 }
 
-/// One `--json` response. Built and rendered by [`render`](crate::render);
+/// One JSON envelope. Built and rendered by [`render`](crate::render);
 /// nothing else writes one.
 #[derive(Debug, Serialize)]
 pub(crate) struct Envelope<'a> {

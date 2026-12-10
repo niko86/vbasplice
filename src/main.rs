@@ -19,14 +19,21 @@ use crate::cli::{Cli, Command};
 
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().collect();
-    // A panic can come before clap has said whether --json was asked for, so
-    // the argv scan decides the shape of a crash.
-    vbasplice::crash::install(mode(cli::json_requested(&argv)));
+    // Whether stdout is a terminal is asked once, here, and decides the style
+    // within whichever shape was asked for.
+    let is_terminal = std::io::stdout().is_terminal();
+    // A panic can come before clap has said whether --json was asked for, and
+    // a usage error means clap never finished, so until it has the argv scan
+    // decides the shape.
+    let scanned = OutputMode::new(cli::json_requested(&argv), is_terminal);
+    vbasplice::crash::install(scanned);
 
     match Cli::try_parse_from(&argv) {
-        Ok(cli) => write(render(run(cli.command), mode(cli.json))),
-        // clap never finished, so the argv scan is what decides the shape.
-        Err(err) => parse_failure(err, mode(cli::json_requested(&argv))),
+        Ok(cli) => write(render(
+            run(cli.command),
+            OutputMode::new(cli.json, is_terminal),
+        )),
+        Err(err) => parse_failure(err, scanned),
     }
 }
 
@@ -35,12 +42,6 @@ fn run(command: Command) -> vbasplice::Result<vbasplice::Answer> {
         Command::Help { topic } => answer::topic(topic),
         Command::Version => answer::version(),
     }
-}
-
-/// The output mode for this run. Whether stdout is a terminal is asked here,
-/// once, and decides the style within whichever shape was asked for.
-fn mode(json: bool) -> OutputMode {
-    OutputMode::new(json, std::io::stdout().is_terminal())
 }
 
 /// Render what clap gave back instead of a command.

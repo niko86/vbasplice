@@ -58,7 +58,7 @@ fn an_unknown_flag_under_json_is_a_usage_error_in_the_envelope() {
     assert_eq!(
         stderr(&out),
         "",
-        "under --json the envelope is the whole response"
+        "under --json the envelope is all there is"
     );
     let body = json(&out);
     assert_eq!(body["ok"], json!(false));

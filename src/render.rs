@@ -73,8 +73,8 @@ pub struct Rendered {
 
 /// Render what a verb came back with.
 ///
-/// The two streams stay apart: under `--json` the envelope is the whole
-/// response and stderr is silent, and in text a failure says nothing on
+/// The two streams stay apart: under `--json` the envelope is all there is
+/// and stderr is silent, and in text a failure says nothing on
 /// stdout, so a caller reading either stream reads one thing only. A success
 /// exits 0, and a failure exits with its code from the frozen table.
 pub fn render(outcome: Result<Answer>, mode: OutputMode) -> Rendered {
@@ -89,17 +89,20 @@ pub fn render(outcome: Result<Answer>, mode: OutputMode) -> Rendered {
             stderr: String::new(),
             exit: EXIT_SUCCESS,
         },
-        Err(error) => Rendered {
-            stdout: match mode {
-                OutputMode::Json(style) => terminated(&Envelope::failure(&error).render(style)),
-                OutputMode::Text(_) => String::new(),
-            },
-            stderr: match mode {
-                OutputMode::Json(_) => String::new(),
-                OutputMode::Text(_) => diagnostic(&error),
-            },
-            exit: error.exit_code(),
-        },
+        Err(error) => {
+            let (stdout, stderr) = match mode {
+                OutputMode::Json(style) => (
+                    terminated(&Envelope::failure(&error).render(style)),
+                    String::new(),
+                ),
+                OutputMode::Text(_) => (String::new(), diagnostic(&error)),
+            };
+            Rendered {
+                stdout,
+                stderr,
+                exit: error.exit_code(),
+            }
+        }
     }
 }
 

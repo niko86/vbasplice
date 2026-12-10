@@ -20,7 +20,7 @@ Published and frozen. Codes may be added, never removed or renumbered, so treat 
 
 | Exit | Code         | Meaning                                                |
 |------|--------------|--------------------------------------------------------|
-| 0    | —            | Success.                                               |
+| 0    | —            | The command succeeded.                                 |
 | 1    | `internal`   | An unexpected failure, including a caught panic.       |
 | 2    | `usage`      | The command line was wrong.                            |
 | 3    | `not_found`  | A file, module or stream was not found.                |

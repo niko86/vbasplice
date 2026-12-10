@@ -3,16 +3,9 @@
 //! Every failure in vbasplice is an [`Error`] carrying an [`ErrorCode`]. The
 //! code is what a caller reads: it appears verbatim as `error.code` in the
 //! JSON envelope and it decides the process exit code. The table is
-//! xlsplice's, numbered as xlsplice numbers it, and frozen:
-//!
-//! | Exit | Code         | Meaning                                            |
-//! |------|--------------|----------------------------------------------------|
-//! | 0    | —            | Success.                                           |
-//! | 1    | `internal`   | Unexpected failure, including a caught panic.      |
-//! | 2    | `usage`      | The command line was wrong.                        |
-//! | 3    | `not_found`  | A file, module or stream was not found.            |
-//! | 4    | `refused`    | A guard said no.                                   |
-//! | 5    | `unreadable` | Not a package or VBA project, or it cannot be read.|
+//! xlsplice's, numbered and spelt as xlsplice numbers and spells it, and it
+//! is published twice, in the README and by `vbasplice help exit-codes`,
+//! both from [`ErrorCode::meaning`] and both pinned by `tests/exit_codes.rs`.
 //!
 //! Changes are additive: codes may be added, never removed or renumbered, so
 //! consumers must tolerate a code they do not recognise. Detail goes in the
@@ -26,15 +19,15 @@ pub const EXIT_SUCCESS: u8 = 0;
 /// The stable, snake-case error code carried by every [`Error`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorCode {
-    /// An unexpected failure, including a caught panic. Exit 1.
+    /// Exit 1: see [`ErrorCode::meaning`].
     Internal,
-    /// The command line was wrong. Exit 2.
+    /// Exit 2: see [`ErrorCode::meaning`].
     Usage,
-    /// A file, module or stream was not found. Exit 3.
+    /// Exit 3: see [`ErrorCode::meaning`].
     NotFound,
-    /// A guard refused the operation. Exit 4.
+    /// Exit 4: see [`ErrorCode::meaning`].
     Refused,
-    /// Not a package or a VBA project, or it cannot be read. Exit 5.
+    /// Exit 5: see [`ErrorCode::meaning`].
     Unreadable,
 }
 
@@ -105,27 +98,27 @@ impl Error {
         }
     }
 
-    /// An unexpected failure, including a caught panic. Exit 1.
+    /// Exit 1: see [`ErrorCode::meaning`].
     pub fn internal(message: impl Into<String>) -> Self {
         Error::new(ErrorCode::Internal, message)
     }
 
-    /// The command line was wrong. Exit 2.
+    /// Exit 2: see [`ErrorCode::meaning`].
     pub fn usage(message: impl Into<String>) -> Self {
         Error::new(ErrorCode::Usage, message)
     }
 
-    /// A file, module or stream was not found. Exit 3.
+    /// Exit 3: see [`ErrorCode::meaning`].
     pub fn not_found(message: impl Into<String>) -> Self {
         Error::new(ErrorCode::NotFound, message)
     }
 
-    /// A guard refused the operation. Exit 4.
+    /// Exit 4: see [`ErrorCode::meaning`].
     pub fn refused(message: impl Into<String>) -> Self {
         Error::new(ErrorCode::Refused, message)
     }
 
-    /// Not a package or a VBA project, or it cannot be read. Exit 5.
+    /// Exit 5: see [`ErrorCode::meaning`].
     pub fn unreadable(message: impl Into<String>) -> Self {
         Error::new(ErrorCode::Unreadable, message)
     }
