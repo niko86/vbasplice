@@ -69,6 +69,26 @@ pub struct ModuleFingerprint {
     pub fingerprint: Fingerprint,
 }
 
+/// What fp1 takes of a reference: its GUID and its `major.minor` version,
+/// each `None` where the reference does not give it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReferenceIdentity {
+    /// The GUID of the library it refers to; another VBA project has none.
+    pub guid: Option<String>,
+    /// Its version, as `major.minor`.
+    pub version: Option<String>,
+}
+
+impl ReferenceIdentity {
+    /// A reference's identity, from its GUID and its version.
+    pub fn new(guid: Option<&str>, version: Option<&str>) -> Self {
+        Self {
+            guid: guid.map(str::to_owned),
+            version: version.map(str::to_owned),
+        }
+    }
+}
+
 impl VbaProject {
     /// The fingerprint of every module, and of the project as a whole.
     ///
@@ -101,7 +121,7 @@ impl VbaProject {
                 fingerprint: self::module(name, module.module_type(), &source.text),
             });
         }
-        fingerprints.sort_by_key(|module| by_name(&module.name, module.fingerprint));
+        fingerprints.sort_by_key(by_name);
         let references = self
             .dir()?
             .references
@@ -109,19 +129,10 @@ impl VbaProject {
             .enumerate()
             .map(|(index, reference)| identity(reference, index + 1))
             .collect::<Result<Vec<_>>>()?;
-        let project = project(
-            &fingerprints
-                .iter()
-                .map(|module| (module.name.as_str(), module.fingerprint))
-                .collect::<Vec<_>>(),
-            &references
-                .iter()
-                .map(|(guid, version)| (guid.as_deref(), version.as_deref()))
-                .collect::<Vec<_>>(),
-        );
+        let project_fingerprint = project(&fingerprints, &references);
         Ok(Fingerprints {
             modules: fingerprints,
-            project,
+            project: project_fingerprint,
             assumed_code_page: modules.assumed_code_page(),
         })
     }
@@ -142,14 +153,14 @@ fn undecodable(what: &str, remedy: &str) -> Error {
 /// are ASCII ([MS-OVBA] 2.1.1.8), so one that is not is refused rather than
 /// decoded to U+FFFD. `position` counts the reference from 1, for the
 /// message.
-fn identity(reference: &DirReference, position: usize) -> Result<(Option<String>, Option<String>)> {
+fn identity(reference: &DirReference, position: usize) -> Result<ReferenceIdentity> {
     match &reference.target {
         Some(Target::Libid(libid)) => {
             let Some(fields) = libid
                 .strip_prefix(br"*\G")
                 .or_else(|| libid.strip_prefix(br"*\H"))
             else {
-                return Ok((None, None));
+                return Ok(ReferenceIdentity::new(None, None));
             };
             let mut fields = fields.split(|&byte| byte == b'#');
             let mut next = || match fields.next() {
@@ -165,12 +176,16 @@ fn identity(reference: &DirReference, position: usize) -> Result<(Option<String>
                 }
                 _ => Ok(None),
             };
-            Ok((next()?, next()?))
+            Ok(ReferenceIdentity {
+                guid: next()?,
+                version: next()?,
+            })
         }
-        Some(Target::Project { major, minor, .. }) => {
-            Ok((None, Some(format!("{major:x}.{minor:x}"))))
-        }
-        None => Ok((None, None)),
+        Some(Target::Project { major, minor, .. }) => Ok(ReferenceIdentity {
+            guid: None,
+            version: Some(format!("{major:x}.{minor:x}")),
+        }),
+        None => Ok(ReferenceIdentity::new(None, None)),
     }
 }
 
@@ -191,33 +206,37 @@ pub fn module(name: &str, module_type: ModuleType, source: &str) -> Fingerprint 
 }
 
 /// The fingerprint of a VBA project: its modules' names and fingerprints,
-/// and its references' GUIDs and `major.minor` versions, `None` where a
-/// reference does not say.
+/// and its references' GUIDs and `major.minor` versions.
 ///
 /// Modules are taken in order of name, and references in order of GUID then
 /// version, so the order a project lists them in plays no part. A GUID is
 /// taken in upper case and a version in lower case, because each is hex
 /// digits that a writer may spell in either.
-pub fn project(
-    modules: &[(&str, Fingerprint)],
-    references: &[(Option<&str>, Option<&str>)],
-) -> Fingerprint {
-    let mut modules = modules.to_vec();
-    modules.sort_by_key(|&(name, fingerprint)| by_name(name, fingerprint));
+pub fn project(modules: &[ModuleFingerprint], references: &[ReferenceIdentity]) -> Fingerprint {
+    let mut modules: Vec<&ModuleFingerprint> = modules.iter().collect();
+    modules.sort_by_key(|module| by_name(module));
     let mut references: Vec<(String, String)> = references
         .iter()
-        .map(|(guid, version)| {
+        .map(|reference| {
             (
-                guid.unwrap_or_default().to_ascii_uppercase(),
-                version.unwrap_or_default().to_ascii_lowercase(),
+                reference
+                    .guid
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_ascii_uppercase(),
+                reference
+                    .version
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_ascii_lowercase(),
             )
         })
         .collect();
     references.sort();
     let mut input = Input::new(PROJECT_TAG);
     input.count(modules.len());
-    for (_, fingerprint) in &modules {
-        input.field(fingerprint.as_bytes());
+    for module in &modules {
+        input.field(module.fingerprint.as_bytes());
     }
     input.count(references.len());
     for (guid, version) in &references {
@@ -230,8 +249,8 @@ pub fn project(
 /// The order modules are taken in: by the bytes of their names, and where
 /// two are the same, which a well-formed project never has, by the bytes of
 /// their fingerprints.
-fn by_name(name: &str, fingerprint: Fingerprint) -> (Vec<u8>, [u8; 32]) {
-    (name.as_bytes().to_vec(), fingerprint.0)
+fn by_name(module: &ModuleFingerprint) -> (Vec<u8>, [u8; 32]) {
+    (module.name.as_bytes().to_vec(), module.fingerprint.0)
 }
 
 /// A source with every line ending LF.

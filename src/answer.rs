@@ -401,6 +401,10 @@ pub fn info(opened: Opened, paths: bool) -> Result<Answer> {
 /// The columns of `fingerprint`: one row per module, then the project's.
 const FINGERPRINT_HEADERS: &[&str] = &["NAME", "TYPE", "FINGERPRINT"];
 
+/// What the TYPE column of `fingerprint` says on the project's row, beside
+/// the modules' types.
+const PROJECT_ROW_TYPE: &str = "project";
+
 /// The payload of `fingerprint --json`.
 #[derive(Serialize)]
 struct FingerprintList {
@@ -461,7 +465,7 @@ pub fn fingerprint(opened: Opened) -> Result<Answer> {
         .chain(
             list.project_fingerprint
                 .iter()
-                .map(|project| vec![String::new(), "project".to_owned(), project.clone()]),
+                .map(|project| vec![String::new(), PROJECT_ROW_TYPE.to_owned(), project.clone()]),
         )
         .collect();
     let answer = Answer::rows(list, FINGERPRINT_HEADERS, rows)?;

@@ -14,7 +14,7 @@ use support::fp1::{
     CLASS1, CLASS1_SOURCE, EMPTY_PROJECT, MODULE1, MODULE1_SOURCE, PROJECT, VBA_GUID, example,
     example_references, shared,
 };
-use vbasplice::fingerprint::{self, Fingerprints};
+use vbasplice::fingerprint::{self, Fingerprints, ModuleFingerprint, ReferenceIdentity};
 use vbasplice::modules::ModuleType;
 use vbasplice::{Opened, open};
 
@@ -81,21 +81,29 @@ fn source_name_and_type_each_move_a_module_fingerprint() {
     }
 }
 
-fn module1() -> fingerprint::Fingerprint {
-    fingerprint::module("Module1", ModuleType::Procedural, MODULE1_SOURCE)
-}
-
-fn class1() -> fingerprint::Fingerprint {
-    fingerprint::module("Class1", ModuleType::Class, CLASS1_SOURCE)
+/// The worked example's two modules, as the project fingerprint takes them.
+fn example_modules() -> [ModuleFingerprint; 2] {
+    [
+        ("Module1", ModuleType::Procedural, MODULE1_SOURCE),
+        ("Class1", ModuleType::Class, CLASS1_SOURCE),
+    ]
+    .map(|(name, module_type, source)| ModuleFingerprint {
+        name: name.to_owned(),
+        module_type,
+        fingerprint: fingerprint::module(name, module_type, source),
+    })
 }
 
 #[test]
 fn a_project_fingerprint_is_the_pinned_fp1_value() {
-    assert_eq!(class1().to_string(), CLASS1);
+    assert_eq!(example_modules()[1].fingerprint.to_string(), CLASS1);
 
     let fingerprint = fingerprint::project(
-        &[("Module1", module1()), ("Class1", class1())],
-        &[(Some(VBA_GUID), Some("4.2")), (None, Some("1a.2"))],
+        &example_modules(),
+        &[
+            ReferenceIdentity::new(Some(VBA_GUID), Some("4.2")),
+            ReferenceIdentity::new(None, Some("1a.2")),
+        ],
     );
 
     assert_eq!(fingerprint.to_string(), PROJECT);
@@ -224,11 +232,11 @@ fn a_control_reference_is_taken_by_its_original_libid() {
     assert_eq!(
         fingerprints.project,
         fingerprint::project(
-            &[("Module1", module1()), ("Class1", class1())],
+            &example_modules(),
             &[
-                (Some(VBA_GUID), Some("4.2")),
-                (None, Some("1a.2")),
-                (Some("{0D452EE1-E08F-101A-852E-02608C4D0BB4}"), Some("2.0")),
+                ReferenceIdentity::new(Some(VBA_GUID), Some("4.2")),
+                ReferenceIdentity::new(None, Some("1a.2")),
+                ReferenceIdentity::new(Some("{0D452EE1-E08F-101A-852E-02608C4D0BB4}"), Some("2.0")),
             ],
         )
     );
