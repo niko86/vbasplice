@@ -7,6 +7,12 @@
 # One job, two toolchains: the suite runs on stable, and the declared
 # `rust-version` is checked afterwards so that the floor is a thing CI holds
 # rather than a thing someone remembers to test.
+#
+# Format, lint and the shape of each commit are steps of the same job, ahead
+# of the suite: as in xlsplice, they are held here rather than by whoever
+# remembers to run them. Until 2026-12-11 they were not, and a lint new in
+# stable clippy sat failing on master unnoticed while every builder worked
+# round it.
 name: test
 
 on:
@@ -26,11 +32,44 @@ jobs:
     name: cargo test (linux)
     runs-on: ubuntu-latest
     steps:
+      # The whole history on a pull request, so that its commits can be read
+      # against the branch it targets.
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+
+      # Every commit a pull request brings has its subject on a line of its
+      # own, so that `git log --oneline` shows a subject and not a paragraph.
+      # A commit cannot be mended once pushed without rewriting history, so
+      # the shape is held before the merge rather than noticed after it.
+      - name: Every commit has a blank line after its subject
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: origin/${{ github.base_ref }}
+        run: |
+          bad=0
+          for commit in $(git rev-list --no-merges "$BASE"..HEAD); do
+            if [ -n "$(git log -1 --format=%B "$commit" | sed -n 2p)" ]; then
+              echo "::error::$commit has no blank line after its subject"
+              bad=1
+            fi
+          done
+          exit "$bad"
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
+
+      # Before anything is built, because it needs nothing built and is the
+      # cheapest thing here to fail.
+      - run: cargo fmt --check
+
+      # Every target, warnings as errors. A newer stable clippy can bring a
+      # lint the code has never met; that is a fix to make, not a step to
+      # loosen.
+      - run: cargo clippy --locked --all-targets -- -D warnings
 
       - run: cargo test --locked
 
