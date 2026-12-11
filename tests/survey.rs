@@ -1,35 +1,54 @@
-//! Does Excel open the package it saved itself? Issue #33, the first step of
-//! #29's survey, and the thinnest path from vbasplice through `excel-oracle`
-//! (ADR-0002) to a real Excel.
+//! Which code does Excel run in a package it saved, once `Probe` is changed?
+//! Issues #33 and #36, the survey of #29, through `excel-oracle` (ADR-0002) to
+//! a real Excel.
 //!
 //! The starting packages are kept outside every repository, in the directory
 //! [`DIRECTORY`] names. It holds one `.xlsm` per Excel, saved by hand by that
 //! Excel and named for it, so a package's stem is the only record here of
-//! which Excel saved it. The survey asks the oracle whether each opens, and
-//! prints one row per package: the Excel that saved it, and the verdict.
+//! which Excel saved it. For each, the survey writes the five variants of
+//! `tests/support/variant.rs` into a temporary directory, removed afterwards,
+//! and asks the oracle to run `Probe` in the starting package and in each
+//! variant. It prints one row per package asked: the Excel that saved it, the
+//! Excel that opened it, the variant, the verdict, and what `Probe` returned
+//! or why it failed. A variant the writer refuses is a row too, saying why.
 //!
-//! The survey reports and asserts nothing about a verdict. It fails only
+//! The survey reports and asserts nothing about what Excel did. It fails only
 //! where the oracle's own policy fails: `EXCEL_ORACLE=require`, and no
 //! answer. It drives Excel, so it is ignored, and runs only when asked for by
-//! name on a machine with Excel. Absent the variable it skips. What an unset
-//! variable means, which files are starting packages and how the table reads
-//! are held by the other tests here, on every machine, and none of them asks
-//! Excel anything.
+//! name on a machine with Excel. Absent the variable it skips, before writing
+//! or asking anything. What the variables mean, which files are starting
+//! packages and how the table reads are held by the other tests here, on
+//! every machine, and none of them asks Excel anything.
+
+mod support;
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use excel_oracle::Verdict;
+use excel_oracle::{Ran, Verdict};
+
+use support::variant::{Refusal, Variant, write};
 
 /// The variable naming the directory the starting packages live in. Unset is
 /// a machine with no starting packages, which says nothing about whether
 /// they are on it.
 const DIRECTORY: &str = "VBASPLICE_PROBE";
 
-/// Over the starting packages: what Excel makes of each, as a table.
+/// The variable naming the Excel that runs the survey, the way the starting
+/// packages are named for the Excel that saved them: `mac-16.115.3`, say.
+const OPENED_BY: &str = "VBASPLICE_OPENED_BY";
+
+/// The function every starting package holds, and every variant changes.
+const PROBE: &str = "Probe";
+
+/// The row of the starting package itself, as Excel saved it.
+const ORIGINAL: &str = "original";
+
+/// Over the starting packages and their variants: what `Probe` returns in
+/// each, as a table.
 #[test]
 #[ignore = "drives Excel"]
-fn each_starting_package_is_asked_whether_excel_opens_it() {
+fn each_starting_package_and_its_variants_are_asked_what_probe_returns() {
     let root = match probe(std::env::var(DIRECTORY).ok().as_deref()) {
         Ok(root) => root,
         Err(why) => {
@@ -37,13 +56,34 @@ fn each_starting_package_is_asked_whether_excel_opens_it() {
             return;
         }
     };
-    let rows: Vec<Row> = starting_packages(&root)
-        .iter()
-        .map(|package| Row {
-            saved_by: saved_by(package),
-            verdict: excel_oracle::asked(package),
-        })
-        .collect();
+    let opened_by = opened_by(std::env::var(OPENED_BY).ok().as_deref());
+    let variants = Scratch::new("variants");
+    let mut rows = Vec::new();
+    for package in starting_packages(&root) {
+        let saved_by = saved_by(&package);
+        let bytes = std::fs::read(&package)
+            .unwrap_or_else(|err| panic!("starting package {saved_by} could not be read: {err}"));
+        let row = |variant: &'static str, outcome| Row {
+            saved_by: saved_by.clone(),
+            opened_by: opened_by.clone(),
+            variant,
+            outcome,
+        };
+        rows.push(row(
+            ORIGINAL,
+            Outcome::Asked(excel_oracle::asked_ran(&package, PROBE)),
+        ));
+        for variant in Variant::ALL {
+            let outcome = match write(&bytes, variant) {
+                Ok(written) => {
+                    let path = variants.put(&written_name(&saved_by, variant), &written.package);
+                    Outcome::Asked(excel_oracle::asked_ran(&path, PROBE))
+                }
+                Err(refusal) => Outcome::NotWritten(refusal),
+            };
+            rows.push(row(variant.name(), outcome));
+        }
+    }
     eprintln!("{}", table(&rows));
 }
 
@@ -60,6 +100,16 @@ fn probe(set: Option<&str>) -> Result<PathBuf, String> {
         _ => Err(format!(
             "{DIRECTORY} is not set, so there are no starting packages"
         )),
+    }
+}
+
+/// The Excel running the survey, read from what [`OPENED_BY`] is set to.
+/// Unset or blank, it is the operating system, which is all the survey can
+/// tell of it unaided.
+fn opened_by(set: Option<&str>) -> String {
+    match set.map(str::trim) {
+        Some(set) if !set.is_empty() => set.to_owned(),
+        _ => std::env::consts::OS.to_owned(),
     }
 }
 
@@ -101,11 +151,33 @@ fn saved_by(package: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// One starting package and what the oracle made of it: `None` where it
-/// could not answer, which the oracle has already said why.
+/// The file a variant of the package `saved_by` names is written to: the
+/// stem and the variant, in letters, digits, dots and hyphens only, so that
+/// the oracle can watch for it by name in a window title.
+fn written_name(saved_by: &str, variant: Variant) -> String {
+    format!(
+        "{saved_by}-{}.xlsm",
+        variant.name().replace(", ", "-").replace(' ', "-")
+    )
+}
+
+/// One package asked, or not written, and what came of it.
 struct Row {
     saved_by: String,
-    verdict: Option<Verdict>,
+    opened_by: String,
+    variant: &'static str,
+    outcome: Outcome,
+}
+
+/// What came of one package.
+enum Outcome {
+    /// The writer would not write the variant, and why. A finding, not a
+    /// failure.
+    NotWritten(Refusal),
+    /// What the oracle said: `None` where it could not answer, which it has
+    /// already said why; the verdict where Excel would not open the package
+    /// clean, so `Probe` was not run; and otherwise what `Probe` did.
+    Asked(Option<Result<Ran, Verdict>>),
 }
 
 /// A verdict as the table gives it.
@@ -118,30 +190,64 @@ fn label(verdict: Option<&Verdict>) -> String {
     }
 }
 
+/// The verdict and `Probe` columns of a row. `Probe` was run only after a
+/// clean open, so every other row leaves its column empty. What it returned
+/// is quoted, so that an empty string still shows; what Excel showed instead
+/// is not, because it is Excel's error value and not the function's.
+fn said(outcome: &Outcome) -> [String; 2] {
+    let not_written = |why: &str| [format!("not written: {why}"), String::new()];
+    match outcome {
+        Outcome::NotWritten(Refusal::Signed) => not_written("the package is signed"),
+        Outcome::NotWritten(Refusal::NoPCode) => not_written("Probe's module has no p-code"),
+        Outcome::NotWritten(Refusal::NoProbe(why) | Refusal::Unsuitable(why)) => not_written(why),
+        Outcome::Asked(Some(Ok(ran))) => [
+            label(Some(&Verdict::Clean)),
+            match ran {
+                Ran::Returned(value) => format!("{value:?}"),
+                Ran::Failed(shown) => format!("failed: {shown}"),
+            },
+        ],
+        Outcome::Asked(Some(Err(verdict))) => [label(Some(verdict)), String::new()],
+        Outcome::Asked(None) => [label(None), String::new()],
+    }
+}
+
+/// The columns of the table.
+const HEADINGS: [&str; 5] = ["saved by", "opened by", "variant", "verdict", "Probe"];
+
 /// The survey as text: how many packages the oracle answered for, then one
-/// row per starting package, the Excel that saved it and the verdict.
+/// row per package, under [`HEADINGS`]. Each column is as wide as its widest
+/// cell, and no line ends in spaces.
 fn table(rows: &[Row]) -> String {
-    let heading = "saved by";
-    let width = rows
+    let lines: Vec<[String; 5]> = std::iter::once(HEADINGS.map(str::to_owned))
+        .chain(rows.iter().map(|row| {
+            let [verdict, probe] = said(&row.outcome);
+            [
+                row.saved_by.clone(),
+                row.opened_by.clone(),
+                row.variant.to_owned(),
+                verdict,
+                probe,
+            ]
+        }))
+        .collect();
+    let mut widths = [0; 5];
+    for line in &lines {
+        for (width, cell) in widths.iter_mut().zip(line) {
+            *width = (*width).max(cell.chars().count());
+        }
+    }
+    let answered = rows
         .iter()
-        .map(|row| row.saved_by.chars().count())
-        .chain([heading.len()])
-        .max()
-        .unwrap_or_default();
-    let mut out = String::new();
-    let _ = writeln!(
-        out,
-        "{} of {} starting packages answered:\n  {heading:<width$}  verdict",
-        rows.iter().filter(|row| row.verdict.is_some()).count(),
-        rows.len()
-    );
-    for row in rows {
-        let _ = writeln!(
-            out,
-            "  {:<width$}  {}",
-            row.saved_by,
-            label(row.verdict.as_ref())
-        );
+        .filter(|row| matches!(row.outcome, Outcome::Asked(Some(_))))
+        .count();
+    let mut out = format!("{answered} of {} packages answered:\n", rows.len());
+    for line in &lines {
+        let mut text = String::from(" ");
+        for (cell, width) in line.iter().zip(widths) {
+            let _ = write!(text, " {cell:<width$} ");
+        }
+        let _ = writeln!(out, "{}", text.trim_end());
     }
     out
 }
@@ -166,6 +272,14 @@ fn a_set_variable_names_the_directory() {
 }
 
 #[test]
+fn the_excel_that_opened_a_package_is_the_variable_or_else_the_operating_system() {
+    for set in [None, Some(""), Some("  ")] {
+        assert_eq!(opened_by(set), std::env::consts::OS);
+    }
+    assert_eq!(opened_by(Some(" mac-16.115.3 ")), "mac-16.115.3");
+}
+
+#[test]
 fn only_the_xlsm_files_directly_in_the_directory_are_starting_packages_in_order_of_name() {
     let directory = Scratch::new("listing");
     for name in [
@@ -177,7 +291,7 @@ fn only_the_xlsm_files_directly_in_the_directory_are_starting_packages_in_order_
         "book.xlsx",
         "folder.xlsm/third.xlsm",
     ] {
-        directory.put(name);
+        directory.put(name, b"");
     }
     let names: Vec<String> = starting_packages(&directory.0)
         .iter()
@@ -187,33 +301,98 @@ fn only_the_xlsm_files_directly_in_the_directory_are_starting_packages_in_order_
 }
 
 #[test]
-fn a_row_is_the_excel_that_saved_the_package_and_the_verdict() {
-    let rows = [
-        Row {
-            saved_by: "one".to_owned(),
-            verdict: Some(Verdict::Clean),
-        },
-        Row {
-            saved_by: "a longer name".to_owned(),
-            verdict: Some(Verdict::Repair),
-        },
-        Row {
-            saved_by: "another".to_owned(),
-            verdict: None,
-        },
-    ];
+fn each_variant_is_written_under_the_starting_package_stem_and_its_own_name() {
+    let names: Vec<String> = Variant::ALL
+        .into_iter()
+        .map(|variant| written_name("mac-16.115.3", variant))
+        .collect();
     assert_eq!(
-        table(&rows),
-        "2 of 3 starting packages answered:\n\
-         \x20 saved by       verdict\n\
-         \x20 one            clean\n\
-         \x20 a longer name  repair\n\
-         \x20 another        no answer\n"
+        names,
+        [
+            "mac-16.115.3-stomp.xlsm",
+            "mac-16.115.3-version-only.xlsm",
+            "mac-16.115.3-purge.xlsm",
+            "mac-16.115.3-purge-several-chunks.xlsm",
+            "mac-16.115.3-purge-raw-chunk.xlsm",
+        ]
     );
 }
 
-/// A directory of empty files built in the temporary directory and removed
-/// when it is dropped. Their names are all that is read.
+#[test]
+fn a_refused_variant_says_it_was_not_written_and_why_and_shows_no_probe() {
+    let said = |refusal| said(&Outcome::NotWritten(refusal));
+    assert_eq!(
+        said(Refusal::Signed),
+        ["not written: the package is signed", ""]
+    );
+    assert_eq!(
+        said(Refusal::NoProbe("no module declares Probe".into())),
+        ["not written: no module declares Probe", ""]
+    );
+    assert_eq!(
+        said(Refusal::NoPCode),
+        ["not written: Probe's module has no p-code", ""]
+    );
+    assert_eq!(
+        said(Refusal::Unsuitable("dir has no terminator".into())),
+        ["not written: dir has no terminator", ""]
+    );
+}
+
+#[test]
+fn a_package_asked_shows_the_verdict_and_what_probe_did_only_after_a_clean_open() {
+    let said = |answer| said(&Outcome::Asked(answer));
+    assert_eq!(said(None), ["no answer", ""]);
+    assert_eq!(said(Some(Err(Verdict::Repair))), ["repair", ""]);
+    assert_eq!(
+        said(Some(Ok(Ran::Returned("old".into())))),
+        ["clean", "\"old\""]
+    );
+    assert_eq!(
+        said(Some(Ok(Ran::Returned(String::new())))),
+        ["clean", "\"\""]
+    );
+    assert_eq!(
+        said(Some(Ok(Ran::Failed("#VALUE!".into())))),
+        ["clean", "failed: #VALUE!"]
+    );
+}
+
+#[test]
+fn the_table_has_a_column_each_as_wide_as_its_widest_cell() {
+    let row = |variant, outcome| Row {
+        saved_by: "mac-16.115.3".to_owned(),
+        opened_by: "macos".to_owned(),
+        variant,
+        outcome,
+    };
+    let rows = [
+        row(
+            ORIGINAL,
+            Outcome::Asked(Some(Ok(Ran::Returned("old".into())))),
+        ),
+        row(
+            "stomp",
+            Outcome::Asked(Some(Ok(Ran::Failed("#NAME?".into())))),
+        ),
+        row("version-only", Outcome::Asked(Some(Err(Verdict::Repair)))),
+        row("purge", Outcome::Asked(None)),
+        row("purge, raw chunk", Outcome::NotWritten(Refusal::NoPCode)),
+    ];
+    assert_eq!(
+        table(&rows),
+        "3 of 5 packages answered:\n\
+         \x20 saved by      opened by  variant           verdict                                    Probe\n\
+         \x20 mac-16.115.3  macos      original          clean                                      \"old\"\n\
+         \x20 mac-16.115.3  macos      stomp             clean                                      failed: #NAME?\n\
+         \x20 mac-16.115.3  macos      version-only      repair\n\
+         \x20 mac-16.115.3  macos      purge             no answer\n\
+         \x20 mac-16.115.3  macos      purge, raw chunk  not written: Probe's module has no p-code\n"
+    );
+}
+
+/// A directory built in the temporary directory, outside the repository, and
+/// removed when it is dropped, whatever happened before.
 struct Scratch(PathBuf);
 
 impl Scratch {
@@ -225,10 +404,12 @@ impl Scratch {
         Scratch(root)
     }
 
-    fn put(&self, path: &str) {
+    /// Write `bytes` to `path` under the directory, and say where.
+    fn put(&self, path: &str, bytes: &[u8]) -> PathBuf {
         let path = self.0.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, b"").unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        path
     }
 }
 
