@@ -46,7 +46,9 @@ fn run(command: Command) -> vbasplice::Result<vbasplice::Answer> {
         Command::Get { file, module, raw } => {
             answer::get(vbasplice::open(&read(&file)?)?, &module, raw)
         }
-        Command::Fingerprint { file } => answer::fingerprint(vbasplice::open(&read(&file)?)?),
+        Command::Fingerprint { file, scheme } => {
+            answer::fingerprint(vbasplice::open(&read(&file)?)?, scheme)
+        }
         Command::Version => answer::version(),
     }
 }

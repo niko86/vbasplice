@@ -140,6 +140,19 @@ fn info_of_a_package_with_no_vba_project_succeeds_with_a_null_vba_project() {
     assert_eq!(json(&out)["vba_project"], serde_json::Value::Null);
 }
 
+/// Every fingerprint `fingerprint --json` gave, the project's last.
+fn fingerprints(out: &std::process::Output) -> Vec<String> {
+    let answer = json(out);
+    answer["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| &m["fingerprint"])
+        .chain([&answer["project_fingerprint"]])
+        .map(|fingerprint| fingerprint.as_str().unwrap().to_owned())
+        .collect()
+}
+
 #[test]
 fn fingerprint_fingerprints_the_file_it_is_given() {
     let path = file("fingerprint.xlsm", &package());
@@ -153,15 +166,58 @@ fn fingerprint_fingerprints_the_file_it_is_given() {
         .map(|m| m["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["Module1", "ThisWorkbook"]);
-    for fingerprint in modules
-        .iter()
-        .map(|m| &m["fingerprint"])
-        .chain([&json(&out)["project_fingerprint"]])
-    {
-        let fingerprint = fingerprint.as_str().unwrap();
+    for fingerprint in fingerprints(&out) {
         assert!(
-            fingerprint.starts_with("fp1:") && fingerprint.len() == 68,
+            fingerprint.starts_with("fp2:") && fingerprint.len() == 68,
             "{fingerprint}"
         );
     }
+}
+
+#[test]
+fn fingerprint_under_scheme_fp1_gives_fp1_and_under_fp2_what_it_gives_by_default() {
+    let path = file("fingerprint-scheme.xlsm", &package());
+
+    let fp1 = run(&["fingerprint", &path, "--json", "--scheme", "fp1"]);
+    assert_eq!(exit_code(&fp1), 0, "{}", stderr(&fp1));
+    for fingerprint in fingerprints(&fp1) {
+        assert!(fingerprint.starts_with("fp1:"), "{fingerprint}");
+    }
+
+    let fp2 = run(&["fingerprint", &path, "--json", "--scheme=fp2"]);
+    assert_eq!(
+        fingerprints(&fp2),
+        fingerprints(&run(&["fingerprint", &path, "--json"]))
+    );
+}
+
+#[test]
+fn fingerprint_under_scheme_fp1_gives_the_values_fp1_pins() {
+    let path = file("fingerprint-fp1.bin", &support::fp1::example().build());
+
+    let out = run(&["fingerprint", &path, "--json", "--scheme", "fp1"]);
+
+    assert_eq!(
+        fingerprints(&out),
+        [
+            support::fp1::CLASS1,
+            support::fp1::MODULE1,
+            support::fp1::PROJECT
+        ]
+    );
+}
+
+#[test]
+fn fingerprint_under_a_scheme_there_is_not_is_a_usage_error() {
+    let path = file("fingerprint-no-scheme.xlsm", &package());
+
+    let out = run(&["fingerprint", &path, "--json", "--scheme", "fp3"]);
+
+    assert_eq!(exit_code(&out), 2);
+    assert_eq!(json(&out)["error"]["code"], "usage");
+    let message = json(&out)["error"]["message"].as_str().unwrap().to_owned();
+    assert!(
+        message.contains("fp1") && message.contains("fp2"),
+        "{message}"
+    );
 }

@@ -59,8 +59,12 @@ _Avoid_: library, dependency, import
 ### Fingerprints
 
 **Fingerprint**:
-A hash of a module's source, name and type that does not change with whichever Office last saved the package. It is tagged with the version of the scheme that produced it.
+A hash of a module's source, name and type that does not change with whichever Office last saved the package. It is tagged with the scheme that produced it.
 _Avoid_: checksum, digest, signature
+
+**Scheme**:
+The rules a fingerprint is computed under, frozen in a document of their own: `fp1` keeps every `Attribute` line, and `fp2` drops a form's `VB_Base` line, which Excel writes anew at every save. Fingerprints of two schemes are never compared.
+_Avoid_: version, algorithm, format
 
 **Project fingerprint**:
 The fingerprint of a whole VBA project: its modules' fingerprints taken in order of name, together with its references' GUIDs and versions. Where a module or reference sits in the project, and where a machine found a reference, play no part.

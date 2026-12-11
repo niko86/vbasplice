@@ -19,6 +19,13 @@
 //! - anything else: unexplained, and the corpus test fails on it. An Excel
 //!   that changes how it saves source shows here first.
 //!
+//! Module pairs are compared under fp1, which keeps every `Attribute` line,
+//! so that the drift fp2 drops stays visible. Project fingerprints are
+//! compared under both schemes, and the corpus test fails if a pair of
+//! revisions with no change made to the project does not keep its fp2
+//! project fingerprint: that is what fp2 (`docs/fingerprint-fp2.md`, issue
+//! #26) exists to do.
+//!
 //! The survey reports counts, and locates a difference by ordinals: the
 //! template's place among the corpus's templates with a VBA project, the
 //! revisions' places in their template, and the module's place among the
@@ -39,7 +46,8 @@ use std::io::{Cursor, Read as _};
 use std::path::{Path, PathBuf};
 
 use support::fixture::{Module, Package, Project, Reference};
-use vbasplice::fingerprint::{self, Fingerprint, ModuleFingerprint, ReferenceIdentity};
+use support::fp2::{BASE, NEXT_BASE, form_source};
+use vbasplice::fingerprint::{Fingerprint, Scheme};
 use vbasplice::modules::ModuleType;
 use vbasplice::{Opened, open};
 
@@ -79,6 +87,11 @@ fn across_the_corpus_a_fingerprint_moves_only_with_an_edit_or_a_forms_base() {
          drift explains; if an Excel changed how it saves source, a new scheme needs \
          to normalise it: {unexplained:?}",
         unexplained.len()
+    );
+    assert_eq!(
+        survey.projects.moved_without_change, 0,
+        "a pair of revisions with no change made to the project must keep its fp2 \
+         project fingerprint"
     );
 }
 
@@ -125,16 +138,24 @@ struct Projects {
     /// How many pairs there are.
     pairs: usize,
     /// How many keep their fp1 project fingerprint.
-    kept: usize,
-    /// How many would keep it if every form's `VB_Base` line were dropped
-    /// before the form was fingerprinted.
-    kept_without_base: usize,
+    kept_fp1: usize,
+    /// How many keep their fp2 project fingerprint.
+    kept_fp2: usize,
     /// How many modules the later of a pair holds and the earlier does not.
     modules_added: usize,
     /// How many modules the earlier of a pair holds and the later does not.
     modules_removed: usize,
     /// How many pairs differ in their references' GUIDs or versions.
     references_changed: usize,
+    /// How many pairs hold no change made to the project: no module edited,
+    /// added or removed, and the same references. A form's new `VB_Base` is
+    /// not a change made to it. Nor, here, is a module difference that is
+    /// unexplained: it cannot be told from save drift, so it is counted as no
+    /// change, and fails the corpus test here too, as it fails it already.
+    without_change: usize,
+    /// How many of those do not keep their fp2 project fingerprint, which
+    /// fp2 exists to keep.
+    moved_without_change: usize,
 }
 
 /// A module whose fingerprint differs between two revisions, located by
@@ -219,18 +240,19 @@ fn survey(root: &Path) -> Survey {
     for (template, revisions) in templates.values().enumerate() {
         for pair in revisions.windows(2) {
             let ((first, before), (second, after)) = (&pair[0], &pair[1]);
-            survey.projects.add(before, after);
             let writers = match before.writer == after.writer {
                 true => before.writer.clone(),
                 false => format!("{} -> {}", before.writer, after.writer),
             };
             let tally = survey.modules.entry(writers).or_default();
+            let mut edited = false;
             for (module, (name, was)) in before.modules.iter().enumerate() {
                 let Some(now) = after.modules.get(name) else {
                     continue;
                 };
                 let difference = was.against(now);
                 tally.add(difference);
+                edited |= difference == Difference::Edited;
                 if difference != Difference::Unchanged {
                     survey.findings.push(Finding {
                         template: template + 1,
@@ -241,26 +263,34 @@ fn survey(root: &Path) -> Survey {
                     });
                 }
             }
+            survey.projects.add(before, after, edited);
         }
     }
     survey
 }
 
 impl Projects {
-    /// Count one pair of consecutive revisions.
-    fn add(&mut self, before: &Revision, after: &Revision) {
+    /// Count one pair of consecutive revisions, `edited` if a module both
+    /// hold was edited.
+    fn add(&mut self, before: &Revision, after: &Revision, edited: bool) {
         let missing_from = |one: &Revision, other: &Revision| {
             one.modules
                 .keys()
                 .filter(|name| !other.modules.contains_key(*name))
                 .count()
         };
+        let (added, removed) = (missing_from(after, before), missing_from(before, after));
+        let references_changed = before.references != after.references;
+        let kept_fp2 = before.project_fp2 == after.project_fp2;
+        let without_change = !edited && added == 0 && removed == 0 && !references_changed;
         self.pairs += 1;
-        self.kept += usize::from(before.project == after.project);
-        self.kept_without_base += usize::from(before.without_base == after.without_base);
-        self.modules_added += missing_from(after, before);
-        self.modules_removed += missing_from(before, after);
-        self.references_changed += usize::from(before.references != after.references);
+        self.kept_fp1 += usize::from(before.project_fp1 == after.project_fp1);
+        self.kept_fp2 += usize::from(kept_fp2);
+        self.modules_added += added;
+        self.modules_removed += removed;
+        self.references_changed += usize::from(references_changed);
+        self.without_change += usize::from(without_change);
+        self.moved_without_change += usize::from(without_change && !kept_fp2);
     }
 }
 
@@ -273,11 +303,10 @@ struct Revision {
     /// Its references' GUIDs in upper case and versions in lower case, as
     /// fp1 takes them, in order.
     references: Vec<(String, String)>,
-    /// Its project fingerprint.
-    project: Fingerprint,
-    /// Its project fingerprint as it would be if every form's `VB_Base`
-    /// line were dropped before its module was fingerprinted.
-    without_base: Fingerprint,
+    /// Its fp1 project fingerprint.
+    project_fp1: Fingerprint,
+    /// Its fp2 project fingerprint.
+    project_fp2: Fingerprint,
 }
 
 /// One module, as the survey compares it.
@@ -305,10 +334,9 @@ fn revision(bytes: &[u8]) -> vbasplice::Result<Option<Revision>> {
     let Opened::VbaProject(mut project) = open(bytes)? else {
         return Ok(None);
     };
-    let fingerprints = project.fingerprints()?;
+    let fingerprints = project.fingerprints(Scheme::Fp1)?;
     let modules = project.modules()?;
     let mut surveyed = BTreeMap::new();
-    let mut candidate = Vec::new();
     for module in modules.iter() {
         let name = module.display_name();
         let module_type = module.module_type();
@@ -319,18 +347,6 @@ fn revision(bytes: &[u8]) -> vbasplice::Result<Option<Revision>> {
             .expect("every module is fingerprinted")
             .fingerprint;
         let source = modules.decode(&project.source(module)?).text;
-        candidate.push(ModuleFingerprint {
-            name: name.to_owned(),
-            module_type,
-            fingerprint: match module_type {
-                ModuleType::Designer => fingerprint::module(
-                    name,
-                    module_type,
-                    &without_base(&lines(&source)).join("\n"),
-                ),
-                _ => fingerprint,
-            },
-        });
         surveyed.insert(
             name.to_owned(),
             Surveyed {
@@ -340,33 +356,14 @@ fn revision(bytes: &[u8]) -> vbasplice::Result<Option<Revision>> {
             },
         );
     }
-    let identities: Vec<ReferenceIdentity> = project
+    let mut references: Vec<(String, String)> = project
         .info()?
         .references
-        .iter()
-        .map(|reference| {
-            ReferenceIdentity::new(reference.guid.as_deref(), reference.version.as_deref())
-        })
-        .collect();
-    let without_base = fingerprint::project(&candidate, &identities);
-    // The candidate is built from `info`'s references, not fp1's own reading
-    // of them; where no form changes anything, the two must agree.
-    if !surveyed
-        .values()
-        .any(|module| module.module_type == ModuleType::Designer)
-    {
-        assert_eq!(
-            without_base, fingerprints.project,
-            "a project with no form must keep its fp1 project fingerprint when forms' \
-             VB_Base lines are dropped"
-        );
-    }
-    let mut references: Vec<(String, String)> = identities
         .into_iter()
-        .map(|identity| {
+        .map(|reference| {
             (
-                identity.guid.unwrap_or_default().to_ascii_uppercase(),
-                identity.version.unwrap_or_default().to_ascii_lowercase(),
+                reference.guid.unwrap_or_default().to_ascii_uppercase(),
+                reference.version.unwrap_or_default().to_ascii_lowercase(),
             )
         })
         .collect();
@@ -375,8 +372,8 @@ fn revision(bytes: &[u8]) -> vbasplice::Result<Option<Revision>> {
         writer: writer(bytes),
         modules: surveyed,
         references,
-        project: fingerprints.project,
-        without_base,
+        project_fp1: fingerprints.project,
+        project_fp2: project.fingerprints(Scheme::Fp2)?.project,
     }))
 }
 
@@ -517,11 +514,16 @@ fn without_base(lines: &[String]) -> Vec<String> {
 }
 
 /// Whether an `Attribute` line sets `VB_Base`.
+///
+/// Written apart from the library's own matcher, to the rule
+/// `docs/fingerprint-fp2.md` gives, so that the survey's sorting of a
+/// difference and fp2's dropping of a line are each a check on the other.
 fn is_base(line: &str) -> bool {
-    let name = line[10..].trim_start();
+    let blanks: &[char] = &[' ', '\t'];
+    let name = line[10..].trim_start_matches(blanks);
     name.get(..7)
         .is_some_and(|start| start.eq_ignore_ascii_case("VB_Base"))
-        && name[7..].trim_start().starts_with('=')
+        && name[7..].trim_start_matches(blanks).starts_with('=')
 }
 
 /// Whether a line is an `Attribute` line.
@@ -560,15 +562,18 @@ fn report(survey: &Survey) -> String {
     let projects = survey.projects;
     let _ = writeln!(
         out,
-        "{} pairs of consecutive revisions: {} keep their project fingerprint, {} would \
-         with every form's VB_Base dropped; {} modules added and {} removed between \
-         them, and {} pairs differ in their references",
+        "{} pairs of consecutive revisions: {} keep their fp1 project fingerprint and {} \
+         their fp2; {} modules added and {} removed between them, and {} pairs differ in \
+         their references\n{} pairs hold no change made to the project, and {} of them \
+         do not keep their fp2 project fingerprint",
         projects.pairs,
-        projects.kept,
-        projects.kept_without_base,
+        projects.kept_fp1,
+        projects.kept_fp2,
         projects.modules_added,
         projects.modules_removed,
-        projects.references_changed
+        projects.references_changed,
+        projects.without_change,
+        projects.moved_without_change
     );
     for finding in &survey.findings {
         let _ = writeln!(
@@ -597,26 +602,14 @@ fn a_module_whose_code_changed_was_edited() {
     );
 }
 
-/// A form's `VB_Base` as Excel writes it: `0`, then two GUIDs that are new at
-/// every save.
-fn form(base: &str) -> String {
-    format!(
-        "Attribute VB_Name = \"UserForm1\"\r\n\
-         Attribute VB_Base = \"0{base}\"\r\n\
-         Attribute VB_GlobalNameSpace = False\r\n\
-         Private Sub UserForm_Click()\r\nEnd Sub\r\n"
-    )
-}
-
-const BASE_BEFORE: &str =
-    "{A1B2C3D4-0000-4000-8000-000000000001}{A1B2C3D4-0000-4000-8000-000000000002}";
-const BASE_AFTER: &str =
-    "{E5F60718-0000-4000-8000-000000000003}{E5F60718-0000-4000-8000-000000000004}";
-
 #[test]
 fn a_form_whose_only_change_is_its_base_was_saved_again() {
     assert_eq!(
-        compare(ModuleType::Designer, &form(BASE_BEFORE), &form(BASE_AFTER)),
+        compare(
+            ModuleType::Designer,
+            &form_source(BASE),
+            &form_source(NEXT_BASE)
+        ),
         Difference::NewBase
     );
 }
@@ -626,8 +619,8 @@ fn a_form_with_another_attribute_changed_is_unexplained() {
     assert_eq!(
         compare(
             ModuleType::Designer,
-            &form(BASE_BEFORE),
-            &form(BASE_BEFORE).replace("VB_GlobalNameSpace = False", "VB_GlobalNameSpace = True"),
+            &form_source(BASE),
+            &form_source(BASE).replace("VB_GlobalNameSpace = False", "VB_GlobalNameSpace = True"),
         ),
         Difference::Unexplained
     );
@@ -648,7 +641,11 @@ fn an_attribute_line_that_moved_among_the_code_is_unexplained() {
 #[test]
 fn a_new_base_on_a_module_that_is_not_a_form_is_unexplained() {
     assert_eq!(
-        compare(ModuleType::Document, &form(BASE_BEFORE), &form(BASE_AFTER)),
+        compare(
+            ModuleType::Document,
+            &form_source(BASE),
+            &form_source(NEXT_BASE)
+        ),
         Difference::Unexplained
     );
 }
@@ -731,8 +728,9 @@ fn an_unchanged_module_across_two_excels_is_counted_under_both() {
             findings: Vec::new(),
             projects: Projects {
                 pairs: 1,
-                kept: 1,
-                kept_without_base: 1,
+                kept_fp1: 1,
+                kept_fp2: 1,
+                without_change: 1,
                 ..Projects::default()
             },
         }
@@ -748,7 +746,7 @@ fn module1_edited() -> Module {
 fn with_form(base: &str, module1: Module) -> Project {
     Project::new()
         .module(module1)
-        .module(Module::designer("UserForm1").source(&form(base)))
+        .module(Module::designer("UserForm1").source(&form_source(base)))
 }
 
 #[test]
@@ -765,11 +763,11 @@ fn a_difference_is_found_by_ordinals_and_what_is_not_a_package_is_passed_over() 
         )
         .put(
             "Beta/000000/Beta.xlsm",
-            &saved_by("16.0300", with_form(BASE_BEFORE, module1())),
+            &saved_by("16.0300", with_form(BASE, module1())),
         )
         .put(
             "Beta/000001/Beta.xlsm",
-            &saved_by("16.0300", with_form(BASE_AFTER, module1())),
+            &saved_by("16.0300", with_form(NEXT_BASE, module1())),
         )
         .put(
             "Beta/000002/Beta.xlsx",
@@ -777,7 +775,7 @@ fn a_difference_is_found_by_ordinals_and_what_is_not_a_package_is_passed_over() 
         )
         .put(
             "Beta/000003/Beta.xlsm",
-            &saved_by("16.0300", with_form(BASE_AFTER, module1_edited())),
+            &saved_by("16.0300", with_form(NEXT_BASE, module1_edited())),
         )
         .put("Beta/000003/~$Beta.xlsm", b"a lock file")
         .put("Beta/Thumbs.db", b"not a package")
@@ -829,20 +827,20 @@ fn a_difference_is_found_by_ordinals_and_what_is_not_a_package_is_passed_over() 
 }
 
 #[test]
-fn a_project_whose_forms_only_took_a_new_base_keeps_its_fingerprint_without_it() {
+fn a_project_whose_forms_only_took_a_new_base_keeps_its_fp2_fingerprint() {
     let directory = FixtureDirectory::new("projects");
     directory
         .put(
             "Beta/000000/Beta.xlsm",
-            &saved_by("16.0300", with_form(BASE_BEFORE, module1())),
+            &saved_by("16.0300", with_form(BASE, module1())),
         )
         .put(
             "Beta/000001/Beta.xlsm",
-            &saved_by("16.0300", with_form(BASE_AFTER, module1())),
+            &saved_by("16.0300", with_form(NEXT_BASE, module1())),
         )
         .put(
             "Beta/000002/Beta.xlsm",
-            &saved_by("16.0300", with_form(BASE_AFTER, module1_edited())),
+            &saved_by("16.0300", with_form(NEXT_BASE, module1_edited())),
         )
         .put(
             "Gamma/000000/Gamma.xlsm",
@@ -867,11 +865,41 @@ fn a_project_whose_forms_only_took_a_new_base_keeps_its_fingerprint_without_it()
         survey(&directory.0).projects,
         Projects {
             pairs: 4,
-            kept: 1,
-            kept_without_base: 2,
+            kept_fp1: 1,
+            kept_fp2: 2,
             modules_added: 1,
             modules_removed: 0,
             references_changed: 1,
+            without_change: 2,
+            moved_without_change: 0,
         }
     );
+}
+
+#[test]
+fn a_project_whose_fp2_fingerprint_moves_with_no_change_made_is_counted() {
+    let sheet = |base| Module::document("Sheet1").source(&form_source(base));
+    let directory = FixtureDirectory::new("moved");
+    directory
+        .put(
+            "Delta/000000/Delta.xlsm",
+            &saved_by("16.0300", Project::new().module(sheet(BASE))),
+        )
+        .put(
+            "Delta/000001/Delta.xlsm",
+            &saved_by("16.0300", Project::new().module(sheet(NEXT_BASE))),
+        );
+
+    let survey = survey(&directory.0);
+
+    assert_eq!(
+        survey.projects,
+        Projects {
+            pairs: 1,
+            without_change: 1,
+            moved_without_change: 1,
+            ..Projects::default()
+        }
+    );
+    assert_eq!(survey.findings[0].difference, Difference::Unexplained);
 }

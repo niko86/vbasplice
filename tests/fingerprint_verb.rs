@@ -8,6 +8,8 @@ mod support;
 
 use support::fixture::{Module, Package, Project};
 use support::fp1::{CLASS1, MODULE1, PROJECT, example};
+use support::fp2;
+use vbasplice::fingerprint::Scheme;
 use vbasplice::{ErrorCode, JsonStyle, OutputMode, Rendered, TextStyle, answer, open, render};
 
 const JSON: OutputMode = OutputMode::Json(JsonStyle::Compact);
@@ -15,7 +17,7 @@ const TSV: OutputMode = OutputMode::Text(TextStyle::Tsv);
 const TABLE: OutputMode = OutputMode::Text(TextStyle::Table);
 
 fn fingerprint(bytes: &[u8], mode: OutputMode) -> Rendered {
-    render(answer::fingerprint(open(bytes).unwrap()), mode)
+    render(answer::fingerprint(open(bytes).unwrap(), Scheme::Fp1), mode)
 }
 
 fn json(rendered: &Rendered) -> serde_json::Value {
@@ -123,4 +125,27 @@ fn a_project_that_records_code_page_0_warns_of_the_one_chosen() {
         "{}",
         rendered.stderr
     );
+}
+
+#[test]
+fn fingerprint_under_fp2_gives_the_fp2_values_whatever_a_forms_base() {
+    for base in [fp2::BASE, fp2::NEXT_BASE] {
+        let rendered = render(
+            answer::fingerprint(open(&fp2::example(base).build()).unwrap(), Scheme::Fp2),
+            JSON,
+        );
+
+        assert_eq!(
+            json(&rendered),
+            serde_json::json!({
+                "ok": true,
+                "schema_version": 1,
+                "modules": [
+                    {"name": "Module1", "type": "procedural", "fingerprint": fp2::MODULE1},
+                    {"name": "UserForm1", "type": "designer", "fingerprint": fp2::FORM},
+                ],
+                "project_fingerprint": fp2::PROJECT,
+            })
+        );
+    }
 }
