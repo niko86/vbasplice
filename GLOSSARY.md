@@ -103,3 +103,7 @@ _Avoid_: fixtures, samples
 **Fixture**:
 A small synthetic package or VBA project, built in code and committed for tests that run anywhere.
 _Avoid_: corpus, sample
+
+**Oracle**:
+A real Excel, asked what it makes of a package: whether it opens clean, and which code it runs.
+_Avoid_: Excel test, validator
