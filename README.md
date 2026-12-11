@@ -39,6 +39,14 @@ Published and frozen. Codes may be added, never removed or renumbered, so treat 
 
 The code in the second column is what `error.code` holds, so a caller may read either.
 
+## Testing
+
+`cargo test` runs everywhere, on fixtures built in code. One suite wants more than a checkout: point `VBASPLICE_CORPUS` at a directory of real packages, one directory per template with each revision of it below, and `tests/corpus.rs` fingerprints every package and compares each template's consecutive revisions module by module. A module both revisions hold fails the suite if its fingerprint moves for a reason other than an edit to its lines that are not `Attribute` lines, or the new `VB_Base` a form takes at every save. Modules added or removed, and references that changed, are counted. The report gives counts and ordinals, never names. The corpus is read and never written, and never enters this repository. Without the variable the suite skips.
+
+```
+VBASPLICE_CORPUS=/path/to/corpus cargo test --test corpus -- --nocapture
+```
+
 ## Licence
 
 MIT. See `LICENSE`.
