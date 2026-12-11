@@ -152,6 +152,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
+name = "excel-oracle"
+version = "0.1.0"
+source = "git+https://github.com/niko86/excel-oracle?rev=3fec2fa3f24b581a6712d12e30bf036bb0bc6045#3fec2fa3f24b581a6712d12e30bf036bb0bc6045"
+
+[[package]]
 name = "flate2"
 version = "1.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -420,6 +425,7 @@ dependencies = [
  "clap",
  "codepage",
  "encoding_rs",
+ "excel-oracle",
  "roxmltree",
  "serde",
  "serde_json",

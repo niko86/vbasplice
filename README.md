@@ -52,6 +52,12 @@ The code in the second column is what `error.code` holds, so a caller may read e
 VBASPLICE_CORPUS=/path/to/corpus cargo test --test corpus -- --nocapture
 ```
 
+Another suite asks a real Excel, through [`excel-oracle`](https://github.com/niko86/excel-oracle) (ADR-0002), and runs only by hand on a machine with Excel. Point `VBASPLICE_PROBE` at a directory holding one `.xlsm` per Excel, each saved by hand by that Excel and named for it, kept outside every repository. `tests/survey.rs` asks Excel whether it opens each one, and prints a row per package: the Excel that saved it, from the file's name, and the verdict. It reports and asserts nothing about a verdict. An oracle that cannot answer is a skip, unless `EXCEL_ORACLE=require` makes it a failure. The packages in the directory are never committed, because Excel saved them. The survey is ignored, so an ordinary `cargo test` never starts Excel, and without the variable it skips. On a Mac the terminal that runs it needs Accessibility permission, as the crate's README says.
+
+```
+VBASPLICE_PROBE=/path/to/probe EXCEL_ORACLE=require cargo test --test survey -- --ignored --nocapture --test-threads=1
+```
+
 ## Licence
 
 MIT. See `LICENSE`.
