@@ -14,13 +14,18 @@ use support::fp1::{
     CLASS1, CLASS1_SOURCE, EMPTY_PROJECT, MODULE1, MODULE1_SOURCE, PROJECT, VBA_GUID, example,
     example_references, shared,
 };
-use vbasplice::fingerprint::{self, Fingerprints, ModuleFingerprint, ReferenceIdentity};
+use vbasplice::fingerprint::{self, Fingerprints, ModuleFingerprint, ReferenceIdentity, Scheme};
 use vbasplice::modules::ModuleType;
 use vbasplice::{Opened, open};
 
 #[test]
 fn a_module_fingerprint_is_the_pinned_fp1_value() {
-    let fingerprint = fingerprint::module("Module1", ModuleType::Procedural, MODULE1_SOURCE);
+    let fingerprint = fingerprint::module(
+        Scheme::Fp1,
+        "Module1",
+        ModuleType::Procedural,
+        MODULE1_SOURCE,
+    );
 
     assert_eq!(fingerprint.to_string(), MODULE1);
 }
@@ -32,7 +37,8 @@ fn line_endings_do_not_move_a_module_fingerprint() {
         "Option Explicit\rSub A()\rEnd Sub\r",
         "Option Explicit\r\nSub A()\nEnd Sub\r",
     ] {
-        let fingerprint = fingerprint::module("Module1", ModuleType::Procedural, source);
+        let fingerprint =
+            fingerprint::module(Scheme::Fp1, "Module1", ModuleType::Procedural, source);
 
         assert_eq!(fingerprint.to_string(), MODULE1, "{source:?}");
     }
@@ -44,7 +50,7 @@ fn a_nul_in_the_text_is_source() {
     // decoded; a NUL the text holds is source like any other character.
     let text = format!("{MODULE1_SOURCE}\0");
 
-    let fingerprint = fingerprint::module("Module1", ModuleType::Procedural, &text);
+    let fingerprint = fingerprint::module(Scheme::Fp1, "Module1", ModuleType::Procedural, &text);
 
     assert_ne!(fingerprint.to_string(), MODULE1);
 }
@@ -52,14 +58,30 @@ fn a_nul_in_the_text_is_source() {
 #[test]
 fn source_name_and_type_each_move_a_module_fingerprint() {
     let moved = [
-        fingerprint::module("Module1", ModuleType::Procedural, "Option Explicit\r\n"),
-        fingerprint::module("Module2", ModuleType::Procedural, MODULE1_SOURCE),
-        fingerprint::module("module1", ModuleType::Procedural, MODULE1_SOURCE),
-        fingerprint::module("Module1", ModuleType::Class, MODULE1_SOURCE),
-        fingerprint::module("Module1", ModuleType::Document, MODULE1_SOURCE),
-        fingerprint::module("Module1", ModuleType::Designer, MODULE1_SOURCE),
+        fingerprint::module(
+            Scheme::Fp1,
+            "Module1",
+            ModuleType::Procedural,
+            "Option Explicit\r\n",
+        ),
+        fingerprint::module(
+            Scheme::Fp1,
+            "Module2",
+            ModuleType::Procedural,
+            MODULE1_SOURCE,
+        ),
+        fingerprint::module(
+            Scheme::Fp1,
+            "module1",
+            ModuleType::Procedural,
+            MODULE1_SOURCE,
+        ),
+        fingerprint::module(Scheme::Fp1, "Module1", ModuleType::Class, MODULE1_SOURCE),
+        fingerprint::module(Scheme::Fp1, "Module1", ModuleType::Document, MODULE1_SOURCE),
+        fingerprint::module(Scheme::Fp1, "Module1", ModuleType::Designer, MODULE1_SOURCE),
         // A blank line is source, not a line ending.
         fingerprint::module(
+            Scheme::Fp1,
             "Module1",
             ModuleType::Procedural,
             "Option Explicit\r\n\r\nSub A()\r\nEnd Sub\r\n",
@@ -75,7 +97,7 @@ fn source_name_and_type_each_move_a_module_fingerprint() {
         ModuleType::Document,
         ModuleType::Designer,
     ]
-    .map(|module_type| fingerprint::module("Module1", module_type, MODULE1_SOURCE));
+    .map(|module_type| fingerprint::module(Scheme::Fp1, "Module1", module_type, MODULE1_SOURCE));
     for (at, fingerprint) in types.iter().enumerate() {
         assert!(!types[..at].contains(fingerprint), "{fingerprint}");
     }
@@ -90,7 +112,7 @@ fn example_modules() -> [ModuleFingerprint; 2] {
     .map(|(name, module_type, source)| ModuleFingerprint {
         name: name.to_owned(),
         module_type,
-        fingerprint: fingerprint::module(name, module_type, source),
+        fingerprint: fingerprint::module(Scheme::Fp1, name, module_type, source),
     })
 }
 
@@ -99,6 +121,7 @@ fn a_project_fingerprint_is_the_pinned_fp1_value() {
     assert_eq!(example_modules()[1].fingerprint.to_string(), CLASS1);
 
     let fingerprint = fingerprint::project(
+        Scheme::Fp1,
         &example_modules(),
         &[
             ReferenceIdentity::new(Some(VBA_GUID), Some("4.2")),
@@ -111,7 +134,9 @@ fn a_project_fingerprint_is_the_pinned_fp1_value() {
 
 fn fingerprints(bytes: &[u8]) -> Fingerprints {
     match open(bytes) {
-        Ok(Opened::VbaProject(mut project)) => project.fingerprints().expect("the fingerprints"),
+        Ok(Opened::VbaProject(mut project)) => {
+            project.fingerprints(Scheme::Fp1).expect("the fingerprints")
+        }
         other => panic!("expected a VBA project, got {other:?}"),
     }
 }
@@ -212,6 +237,7 @@ fn trailing_nul_bytes_are_trimmed_before_the_source_is_decoded() {
     assert_eq!(
         fingerprints.modules[0].fingerprint,
         fingerprint::module(
+            Scheme::Fp1,
             "Module1",
             ModuleType::Procedural,
             &format!("{MODULE1_SOURCE}\0")
@@ -232,6 +258,7 @@ fn a_control_reference_is_taken_by_its_original_libid() {
     assert_eq!(
         fingerprints.project,
         fingerprint::project(
+            Scheme::Fp1,
             &example_modules(),
             &[
                 ReferenceIdentity::new(Some(VBA_GUID), Some("4.2")),
@@ -305,7 +332,9 @@ fn a_project_with_no_modules_still_has_a_project_fingerprint() {
 
 fn refusal(project: Project) -> vbasplice::Error {
     match open(&project.build()) {
-        Ok(Opened::VbaProject(mut project)) => project.fingerprints().expect_err("a refusal"),
+        Ok(Opened::VbaProject(mut project)) => {
+            project.fingerprints(Scheme::Fp1).expect_err("a refusal")
+        }
         other => panic!("expected a VBA project, got {other:?}"),
     }
 }

@@ -8,7 +8,7 @@
 //! opened VBA project, or to a package's having none; [`modules`], which
 //! lists an opened project's modules and reads their sources; [`info`],
 //! which reports on an opened project as a whole; and [`fingerprint`], which
-//! hashes its modules and the project under scheme fp1.
+//! hashes its modules and the project under scheme fp1 or fp2.
 //!
 //! A verb comes back with an [`Answer`], one result in two shapes, or an
 //! [`Error`], whose stable code maps to a frozen exit code. [`render()`] turns

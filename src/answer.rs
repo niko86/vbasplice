@@ -14,6 +14,7 @@ use serde::Serialize;
 
 use crate::code_page::AssumedCodePage;
 use crate::error::{Error, Result};
+use crate::fingerprint::Scheme;
 use crate::help::Topic;
 use crate::modules::Modules;
 use crate::open::Opened;
@@ -422,13 +423,12 @@ struct FingerprintRow {
 }
 
 /// What `fingerprint` answers: each module's fingerprint, in order of name,
-/// and the project's, as scheme fp1 (`docs/fingerprint.md`) defines them. A
-/// package with no VBA project has no modules and a `null` project
-/// fingerprint.
+/// and the project's, as `scheme` defines them. A package with no VBA
+/// project has no modules and a `null` project fingerprint.
 ///
 /// The rows are the modules', then one for the project, whose name is empty
 /// and whose type is `project`.
-pub fn fingerprint(opened: Opened) -> Result<Answer> {
+pub fn fingerprint(opened: Opened, scheme: Scheme) -> Result<Answer> {
     let Opened::VbaProject(mut project) = opened else {
         return Answer::rows(
             FingerprintList {
@@ -439,7 +439,7 @@ pub fn fingerprint(opened: Opened) -> Result<Answer> {
             Vec::new(),
         );
     };
-    let fingerprints = project.fingerprints()?;
+    let fingerprints = project.fingerprints(scheme)?;
     let list = FingerprintList {
         modules: fingerprints
             .modules

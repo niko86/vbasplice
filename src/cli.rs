@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 
+use vbasplice::fingerprint::Scheme;
 use vbasplice::help::Topic;
 
 /// Reads the VBA project inside an Office package.
@@ -79,14 +80,24 @@ pub enum Command {
         raw: bool,
     },
 
-    /// Fingerprint each module and the VBA project as a whole, under scheme
-    /// fp1: hashes that do not change with whichever Office last saved the
-    /// package. Modules are listed in order of name.
-    #[command(after_help = "Example:\n  vbasplice fingerprint Book1.xlsm --json")]
+    /// Fingerprint each module and the VBA project as a whole: hashes that
+    /// do not change with whichever Office last saved the package, under
+    /// scheme fp2 unless another is asked for. Modules are listed in order of
+    /// name.
+    #[command(
+        after_help = "Examples:\n  vbasplice fingerprint Book1.xlsm --json\n  \
+                            vbasplice fingerprint Book1.xlsm --scheme fp1"
+    )]
     Fingerprint {
         /// The package (.xlsm, .xlsb, .docm, .pptm) or VBA project to read.
         #[arg(value_name = "FILE")]
         file: PathBuf,
+
+        /// The scheme to fingerprint under. Each is frozen, and a fingerprint
+        /// is tagged with its scheme, so compare one only with another of the
+        /// same scheme.
+        #[arg(long, value_name = "SCHEME", value_parser = scheme(), default_value = "fp2")]
+        scheme: Scheme,
     },
 
     /// Print the version of vbasplice.
@@ -102,6 +113,15 @@ fn topic() -> impl TypedValueParser<Value = Topic> {
         Topic::ALL.map(|topic| PossibleValue::new(topic.as_str()).help(topic.description())),
     )
     .map(|name| Topic::named(&name).expect("clap offers only the names it was given"))
+}
+
+/// What `--scheme` accepts: the schemes the library has, under the names it
+/// gives them.
+fn scheme() -> impl TypedValueParser<Value = Scheme> {
+    PossibleValuesParser::new(
+        Scheme::ALL.map(|scheme| PossibleValue::new(scheme.as_str()).help(scheme.description())),
+    )
+    .map(|name| Scheme::named(&name).expect("clap offers only the names it was given"))
 }
 
 /// Whether `--json` appears in `argv` as a flag.
