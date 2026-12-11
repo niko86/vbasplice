@@ -1,10 +1,14 @@
-//! No fixture carries identity: `CLAUDE.md`'s rule, held by a test rather
-//! than by prose.
+//! No fixture carries identity: the mechanical part of `CLAUDE.md`'s rule,
+//! held by a test rather than by prose. A project or module name, or a
+//! string literal, that names someone without looking like an address or a
+//! path is still for a person to catch.
 //!
 //! Every fixture the builder in `tests/support/fixture.rs` catalogues, and
 //! every binary under `tests/`, is refused if it holds an e-mail-shaped
 //! string, a path with a `\Users\` segment, or a non-empty `dc:creator`,
-//! `cp:lastModifiedBy`, `Company` or `Manager` in a package's `docProps`.
+//! `cp:lastModifiedBy`, `Company` or `Manager` in a package's document
+//! properties, which are looked for in every XML part, because a package
+//! finds them by relationship rather than by name.
 //! A package is checked part by part and a compound file stream by stream,
 //! each as stored and, wherever a CompressedContainer starts in it, as
 //! [MS-OVBA] 2.4.1 decompresses it, because a module's source and `dir` are
@@ -27,9 +31,33 @@ use support::fixture::{Module, Package, Project, Reference};
 /// repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Finding {
-    where_: String,
-    what: &'static str,
+    /// The parts and streams that lead to it, and how it was read.
+    place: String,
+    what: What,
     offset: usize,
+}
+
+/// What a [`Finding`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum What {
+    EMailAddress,
+    UsersPath,
+    /// A document property, by its local name, that is not empty.
+    Property(&'static str),
+    /// A container that does not open, and so cannot be checked.
+    Unreadable,
+    /// An XML part that does not parse, and so cannot be checked.
+    NotXml,
+}
+
+impl Finding {
+    fn new(place: &str, what: What, offset: usize) -> Self {
+        Self {
+            place: place.to_owned(),
+            what,
+            offset,
+        }
+    }
 }
 
 /// Everywhere in `bytes` that carries identity: a package, a compound file,
@@ -46,32 +74,34 @@ const ZIP: &[u8] = b"PK\x03\x04";
 /// The magic a compound file opens with ([MS-CFB] 2.2).
 const CFB: &[u8] = &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
-/// Scan `bytes`, found at `where_`, as stored, and then whatever it holds:
+/// Scan `bytes`, found at `place`, as stored, and then whatever it holds:
 /// each part of a package and each stream of a compound file, since either
 /// may hold the other.
-fn check(bytes: &[u8], where_: &str, found: &mut Vec<Finding>) {
-    scan(bytes, &format!("{where_}, as stored"), found);
+fn check(bytes: &[u8], place: &str, found: &mut Vec<Finding>) {
+    scan_text(bytes, &format!("{place}, as stored"), found);
     if bytes.starts_with(ZIP) {
         match parts(bytes) {
             Ok(parts) => {
                 for (name, part) in parts {
-                    let at = format!("{where_} > {name}");
-                    if name.starts_with("docProps/") && name.ends_with(".xml") {
+                    let at = format!("{place} > {name}");
+                    // `.psmdcp` is the name some writers give the core
+                    // properties part.
+                    if name.ends_with(".xml") || name.ends_with(".psmdcp") {
                         document_properties(&part, &at, found);
                     }
                     check(&part, &at, found);
                 }
             }
-            Err(_) => unreadable(where_, found),
+            Err(_) => found.push(Finding::new(place, What::Unreadable, 0)),
         }
     } else if bytes.starts_with(CFB) {
         match streams(bytes) {
             Ok(streams) => {
                 for (path, stream) in streams {
-                    let at = format!("{where_} > {path}");
+                    let at = format!("{place} > {path}");
                     check(&stream, &at, found);
                     for (offset, decompressed) in compressed_containers(&stream) {
-                        scan(
+                        scan_text(
                             &decompressed,
                             &format!("{at}, decompressed from {offset}"),
                             found,
@@ -79,18 +109,9 @@ fn check(bytes: &[u8], where_: &str, found: &mut Vec<Finding>) {
                     }
                 }
             }
-            Err(_) => unreadable(where_, found),
+            Err(_) => found.push(Finding::new(place, What::Unreadable, 0)),
         }
     }
-}
-
-/// A container that does not open cannot be checked, so it does not pass.
-fn unreadable(where_: &str, found: &mut Vec<Finding>) {
-    found.push(Finding {
-        where_: where_.to_owned(),
-        what: "a container that cannot be opened to be checked",
-        offset: 0,
-    });
 }
 
 /// Each part of a zip container, by name, decompressed.
@@ -106,8 +127,9 @@ fn parts(bytes: &[u8]) -> zip::result::ZipResult<Vec<(String, Vec<u8>)>> {
     Ok(parts)
 }
 
-/// Each stream of a compound file, by path. Opened leniently, so that a
-/// file `cfb` would repair is still checked.
+/// Each stream of a compound file, by path. Opened leniently, unlike the
+/// reader, so that a file `cfb` would repair is still checked rather than
+/// waved through as unreadable.
 fn streams(bytes: &[u8]) -> std::io::Result<Vec<(String, Vec<u8>)>> {
     let mut file = CompoundFile::open(Cursor::new(bytes))?;
     let paths: Vec<_> = file
@@ -125,32 +147,24 @@ fn streams(bytes: &[u8]) -> std::io::Result<Vec<(String, Vec<u8>)>> {
 }
 
 /// The document properties that name a person or an organisation, by local
-/// name, and what a finding calls each when it is not empty: `dc:creator`
-/// and `cp:lastModifiedBy` in `core.xml`, and `Company` and `Manager` in
-/// `app.xml`.
-const PROPERTIES: [(&str, &str); 4] = [
-    ("creator", "a non-empty dc:creator"),
-    ("lastModifiedBy", "a non-empty cp:lastModifiedBy"),
-    ("Company", "a non-empty Company"),
-    ("Manager", "a non-empty Manager"),
-];
+/// name: `dc:creator` and `cp:lastModifiedBy` in the core properties, and
+/// `Company` and `Manager` in the extended properties.
+const PROPERTIES: [&str; 4] = ["creator", "lastModifiedBy", "Company", "Manager"];
 
-fn document_properties(xml: &[u8], where_: &str, found: &mut Vec<Finding>) {
+/// Each of [`PROPERTIES`] in the XML part `xml`, found at `place`, that is
+/// not empty.
+fn document_properties(xml: &[u8], place: &str, found: &mut Vec<Finding>) {
     let Ok(document) = std::str::from_utf8(xml)
         .map_err(|_| ())
         .and_then(|text| roxmltree::Document::parse(text).map_err(|_| ()))
     else {
-        found.push(Finding {
-            where_: where_.to_owned(),
-            what: "a document property part that is not XML, so cannot be checked",
-            offset: 0,
-        });
+        found.push(Finding::new(place, What::NotXml, 0));
         return;
     };
     for node in document.descendants().filter(roxmltree::Node::is_element) {
-        let Some(&(_, what)) = PROPERTIES
+        let Some(&property) = PROPERTIES
             .iter()
-            .find(|(name, _)| *name == node.tag_name().name())
+            .find(|&&name| name == node.tag_name().name())
         else {
             continue;
         };
@@ -160,11 +174,11 @@ fn document_properties(xml: &[u8], where_: &str, found: &mut Vec<Finding>) {
             .filter_map(|n| n.text())
             .collect();
         if !text.trim().is_empty() {
-            found.push(Finding {
-                where_: where_.to_owned(),
-                what,
-                offset: node.range().start,
-            });
+            found.push(Finding::new(
+                place,
+                What::Property(property),
+                node.range().start,
+            ));
         }
     }
 }
@@ -184,31 +198,24 @@ fn compressed_containers(stream: &[u8]) -> Vec<(usize, Vec<u8>)> {
 /// of it in some text starts.
 type Shape = fn(&[u8]) -> Vec<usize>;
 
-/// What carries identity in text, by what a finding calls it.
-const SHAPES: [(&str, Shape); 2] = [
-    ("an e-mail-shaped string", e_mail_addresses),
-    ("a path with a Users segment", users_paths),
+/// What carries identity in text, and where each instance of it starts.
+const SHAPES: [(What, Shape); 2] = [
+    (What::EMailAddress, e_mail_addresses),
+    (What::UsersPath, users_paths),
 ];
 
 /// Look for every shape in `bytes` read as single bytes, which is every
 /// code page's ASCII, and as UTF-16LE from either alignment, which is how a
 /// VBA project holds its Unicode names.
-fn scan(bytes: &[u8], where_: &str, found: &mut Vec<Finding>) {
+fn scan_text(bytes: &[u8], place: &str, found: &mut Vec<Finding>) {
+    let as_utf16 = format!("{place}, as UTF-16");
     for (what, shape) in SHAPES {
         for offset in shape(bytes) {
-            found.push(Finding {
-                where_: where_.to_owned(),
-                what,
-                offset,
-            });
+            found.push(Finding::new(place, what, offset));
         }
         for alignment in [0, 1] {
             for unit in shape(&ascii_of_utf16(bytes, alignment)) {
-                found.push(Finding {
-                    where_: format!("{where_}, as UTF-16"),
-                    what,
-                    offset: alignment + 2 * unit,
-                });
+                found.push(Finding::new(&as_utf16, what, alignment + 2 * unit));
             }
         }
     }
@@ -241,7 +248,8 @@ fn users_paths(text: &[u8]) -> Vec<usize> {
 }
 
 /// The offset of each e-mail-shaped string in `text`: a local part, `@`,
-/// and a domain of two or more labels whose last is two or more letters.
+/// and a domain of two or more labels whose last is two or more characters
+/// and starts with a letter, as a top-level domain does, punycode included.
 fn e_mail_addresses(text: &[u8]) -> Vec<usize> {
     let local = |b: u8| b.is_ascii_alphanumeric() || b"._%+-".contains(&b);
     let domain = |b: u8| b.is_ascii_alphanumeric() || b".-".contains(&b);
@@ -264,7 +272,7 @@ fn e_mail_addresses(text: &[u8]) -> Vec<usize> {
             && labels.len() >= 2
             && labels.iter().all(|label| !label.is_empty())
             && top.len() >= 2
-            && top.iter().all(u8::is_ascii_alphabetic)
+            && top[0].is_ascii_alphabetic()
         {
             found.push(start);
         }
@@ -275,14 +283,25 @@ fn e_mail_addresses(text: &[u8]) -> Vec<usize> {
 /// An address on a domain reserved for examples, which names no one.
 const PLANTED_ADDRESS: &str = "fixture@example.invalid";
 
+/// A project with [`PLANTED_ADDRESS`] in a string literal in `Module1`.
+fn address_in_source() -> Project {
+    Project::new().module(Module::procedural("Module1").source(&format!(
+        "Attribute VB_Name = \"Module1\"\r\nConst To = \"{PLANTED_ADDRESS}\"\r\n"
+    )))
+}
+
+/// Whether `found` holds `what` at a place that has every one of `place`.
+fn holds(found: &[Finding], what: What, place: &[&str]) -> bool {
+    found
+        .iter()
+        .any(|f| f.what == what && place.iter().all(|p| f.place.contains(p)))
+}
+
 #[test]
 fn an_e_mail_address_in_a_modules_source_is_refused_naming_the_stream() {
-    let project = Project::new().module(Module::procedural("Module1").source(&format!(
-        "Attribute VB_Name = \"Module1\"\r\nConst To = \"{PLANTED_ADDRESS}\"\r\n"
-    )));
-    let found = findings(&project.build());
+    let found = findings(&address_in_source().build());
     assert!(
-        found.iter().any(|f| f.where_.contains("VBA/Module1")),
+        holds(&found, What::EMailAddress, &["/VBA/Module1, decompressed"]),
         "{found:?}"
     );
 }
@@ -295,9 +314,7 @@ fn a_users_path_in_a_reference_is_refused_naming_dir() {
     ));
     let found = findings(&project.build());
     assert!(
-        found
-            .iter()
-            .any(|f| f.where_.contains("VBA/dir, decompressed")),
+        holds(&found, What::UsersPath, &["/VBA/dir, decompressed"]),
         "{found:?}"
     );
 }
@@ -309,9 +326,11 @@ fn an_e_mail_address_held_only_as_utf_16_is_refused() {
         Project::new().module(Module::procedural("Module1").unicode_name(PLANTED_ADDRESS));
     let found = findings(&project.build());
     assert!(
-        found
-            .iter()
-            .any(|f| f.where_.contains("VBA/dir, decompressed") && f.what.contains("e-mail")),
+        holds(
+            &found,
+            What::EMailAddress,
+            &["/VBA/dir, decompressed", "as UTF-16"]
+        ),
         "{found:?}"
     );
 }
@@ -334,6 +353,7 @@ fn app(company: &str, manager: &str) -> Vec<u8> {
     .into_bytes()
 }
 
+/// A package with these document property parts.
 fn package_with(core_xml: Vec<u8>, app_xml: Vec<u8>) -> Vec<u8> {
     Package::new(Project::new().build())
         .part("docProps/core.xml", &core_xml)
@@ -372,9 +392,7 @@ fn each_document_property_that_names_someone_is_refused_naming_the_part() {
     ] {
         let found = findings(&bytes);
         assert!(
-            found
-                .iter()
-                .any(|f| f.where_.contains(part) && f.what.contains(property)),
+            holds(&found, What::Property(property), &[part]),
             "{property}: {found:?}"
         );
     }
@@ -382,14 +400,13 @@ fn each_document_property_that_names_someone_is_refused_naming_the_part() {
 
 #[test]
 fn a_vba_project_in_a_package_is_checked_through_its_part() {
-    let project = Project::new().module(Module::procedural("Module1").source(&format!(
-        "Attribute VB_Name = \"Module1\"\r\nConst To = \"{PLANTED_ADDRESS}\"\r\n"
-    )));
-    let found = findings(&Package::new(project.build()).build());
+    let found = findings(&Package::new(address_in_source().build()).build());
     assert!(
-        found
-            .iter()
-            .any(|f| f.where_.contains("xl/vbaProject.bin") && f.where_.contains("VBA/Module1")),
+        holds(
+            &found,
+            What::EMailAddress,
+            &["xl/vbaProject.bin > /VBA/Module1, decompressed"]
+        ),
         "{found:?}"
     );
 }
@@ -437,4 +454,17 @@ fn no_binary_under_tests_carries_identity() {
             assert_eq!(findings(&bytes), [], "{}", file.display());
         }
     }
+}
+
+#[test]
+fn core_properties_are_checked_wherever_the_package_keeps_them() {
+    let part = "package/services/metadata/core-properties/fixture.psmdcp";
+    let bytes = Package::new(Project::new().build())
+        .part(part, &core("Fixture Author", ""))
+        .build();
+    let found = findings(&bytes);
+    assert!(
+        holds(&found, What::Property("creator"), &[part]),
+        "{found:?}"
+    );
 }
