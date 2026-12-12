@@ -83,10 +83,11 @@ pub enum Command {
     /// Replace a module's source: the mirror of `get`.
     ///
     /// The source is read as UTF-8 and encoded into the project's code page,
-    /// so that what get prints, edited, can be put back. A character the code
-    /// page cannot hold is refused, never replaced, and in a project that
-    /// records code page 0 only ASCII is written; --raw stores bytes already
-    /// in the code page. The module's p-code and the project's cache are
+    /// so that what get prints, edited, can be put back. A byte-order mark at
+    /// its very start is dropped. A character the code page cannot hold is
+    /// refused, never replaced, and in a project that records code page 0
+    /// only ASCII is written; --raw stores bytes already in the code page, a
+    /// byte-order mark included. The module's p-code and the project's cache are
     /// dropped, so that every Office compiles the new source, and every other
     /// stream is left byte-identical. The other modules keep their p-code. A
     /// source equal to the stored one writes nothing. Packages .xlsm and .xlsb
