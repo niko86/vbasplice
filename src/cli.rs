@@ -88,19 +88,22 @@ pub enum Command {
     /// records code page 0 only ASCII is written; --raw stores bytes already
     /// in the code page. The module's p-code and the project's cache are
     /// dropped, so that every Office compiles the new source, and every other
-    /// stream is left byte-identical. The other modules keep their p-code. A source equal to
-    /// the stored one writes nothing. Only a VBA project given on its own is
-    /// written so far, not a package. A bare VBA project's signature cannot
-    /// be checked, because signatures live in the package beside it, so check
-    /// that the package it came from is not signed. Writes are not yet proved
-    /// by Excel.
+    /// stream is left byte-identical. The other modules keep their p-code. A
+    /// source equal to the stored one writes nothing. Packages .xlsm and .xlsb
+    /// are written, with the VBA project part the only zip entry rewritten,
+    /// and so is a VBA project given on its own. A signed package is refused,
+    /// and so are .docm and .pptm, which writes are not yet proved on. A bare
+    /// VBA project's signature cannot be checked, because signatures live in
+    /// the package beside it, so check that the package it came from is not
+    /// signed. Writes are not yet proved by Excel.
     #[command(
-        after_help = "Examples:\n  vbasplice put vbaProject.bin Module1 Module1.bas\n  \
-                            vbasplice put vbaProject.bin Module1 Module1.bas --raw"
+        after_help = "Examples:\n  vbasplice put Book1.xlsm Module1 Module1.bas\n  \
+                            vbasplice put Book1.xlsm Module1 Module1.bas --raw"
     )]
     Put {
-        /// The VBA project to write. Written in place, through a temporary
-        /// file and a rename, unless --out is given.
+        /// The package (.xlsm, .xlsb) or VBA project to write. Written in
+        /// place, through a temporary file and a rename, unless --out is
+        /// given.
         #[arg(value_name = "FILE")]
         file: PathBuf,
 

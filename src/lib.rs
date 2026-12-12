@@ -9,7 +9,8 @@
 //! lists an opened project's modules and reads their sources; [`info`],
 //! which reports on an opened project as a whole; and [`fingerprint`], which
 //! hashes its modules and the project under scheme fp1 or fp2. [`replace()`]
-//! is the one write: new source in one module of a VBA project.
+//! is the one write: new source in one module of a VBA project, given on its
+//! own or in an `.xlsm` or `.xlsb` package.
 //!
 //! A verb comes back with an [`Answer`], one result in two shapes, or an
 //! [`Error`], whose stable code maps to a frozen exit code. [`render()`] turns
@@ -35,6 +36,7 @@ pub mod info;
 pub mod modules;
 pub mod open;
 mod package;
+mod rebuild;
 pub mod render;
 pub mod replace;
 pub mod text;
