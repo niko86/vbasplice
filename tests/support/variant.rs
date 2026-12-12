@@ -53,6 +53,10 @@
 //! It is test code for the survey, not a write path: it refuses a signed
 //! package, whose signature would no longer match, rather than deciding what
 //! to do with the signature, which belongs to #12's write.
+//!
+//! [`write_by_put`] is not a variant. It makes the same change to `Probe`
+//! and hands it to the library's own `replace_text`, for the survey's `put`
+//! row (#61), so that the survey asks Excel about `put`'s write as well.
 
 #![allow(dead_code, reason = "each suite that includes this uses part of it")]
 
@@ -60,7 +64,8 @@ use std::io::{Cursor, Read, Write};
 
 use cfb::CompoundFile;
 use vbasplice::compression::{compress_for_fixtures as compress, decompress};
-use vbasplice::{Opened, open};
+use vbasplice::modules::Modules;
+use vbasplice::{Opened, VbaProject, open};
 
 /// The size of a decompressed chunk ([MS-OVBA] 2.4.1.1.4).
 const CHUNK: usize = 4096;
@@ -181,20 +186,9 @@ pub fn write(package: &[u8], variant: Variant) -> Result<Written, Refusal> {
         return Err(Refusal::Signed);
     }
 
-    // The one module that declares `Probe`, by its place in `dir`.
     let modules = project.modules().map_err(unsuitable)?;
-    let mut declaring = Vec::new();
-    for (index, module) in modules.iter().enumerate() {
-        let source = project.source(module).map_err(unsuitable)?;
-        if find(&source, b"Function Probe(").is_some() {
-            declaring.push((index, module.stream_name().to_owned(), source));
-        }
-    }
-    let (index, stream, source) = match declaring.len() {
-        1 => declaring.pop().unwrap(),
-        0 => return Err(Refusal::NoProbe("no module declares Probe".into())),
-        n => return Err(Refusal::NoProbe(format!("{n} modules declare Probe"))),
-    };
+    let (index, source) = declaring(&mut project, &modules)?;
+    let stream = modules.iter().nth(index).unwrap().stream_name().to_owned();
     let source = pad(rewritten(&source)?, variant)?;
 
     let mut archive = zip::ZipArchive::new(Cursor::new(package)).map_err(unsuitable)?;
@@ -272,6 +266,54 @@ pub fn write(package: &[u8], variant: Variant) -> Result<Written, Refusal> {
         stream,
         source,
     })
+}
+
+/// The package `put` writes for the survey's `put` row: `Probe` made to
+/// return `"new"` by the library itself, as a user's `get`, edit, `put`
+/// would make it. The source is read as `get` reads it, as text; the
+/// literal is changed as every variant changes it; and the text goes back
+/// through [`vbasplice::replace_text`], the default UTF-8 path, under the
+/// module's name as `get` and `put` take it.
+///
+/// Nothing is checked here that the library checks: a signed package, say,
+/// is refused by `replace_text`, and its reason comes back as
+/// [`Refusal::Unsuitable`], so that the row says what `put` would say.
+pub fn write_by_put(package: &[u8]) -> Result<Vec<u8>, Refusal> {
+    let mut project = match open(package) {
+        Ok(Opened::VbaProject(project)) => project,
+        Ok(Opened::NoVbaProject) => {
+            return Err(Refusal::NoProbe("the package has no VBA project".into()));
+        }
+        Err(err) => return Err(unsuitable(err)),
+    };
+    let modules = project.modules().map_err(unsuitable)?;
+    let (index, source) = declaring(&mut project, &modules)?;
+    let module = modules.iter().nth(index).unwrap();
+    let text = modules.decode(&source).text;
+    let text = String::from_utf8(rewritten(text.as_bytes())?)
+        .expect("only an ASCII literal is changed in text that was UTF-8");
+    let replaced =
+        vbasplice::replace_text(package, module.display_name(), &text).map_err(unsuitable)?;
+    replaced
+        .bytes
+        .ok_or_else(|| unsuitable("put found the source unchanged and wrote nothing"))
+}
+
+/// The one module that declares `Probe`: its place in `dir`, and its source
+/// as stored.
+fn declaring(project: &mut VbaProject, modules: &Modules) -> Result<(usize, Vec<u8>), Refusal> {
+    let mut declaring = Vec::new();
+    for (index, module) in modules.iter().enumerate() {
+        let source = project.source(module).map_err(unsuitable)?;
+        if find(&source, b"Function Probe(").is_some() {
+            declaring.push((index, source));
+        }
+    }
+    match declaring.len() {
+        1 => Ok(declaring.pop().unwrap()),
+        0 => Err(Refusal::NoProbe("no module declares Probe".into())),
+        n => Err(Refusal::NoProbe(format!("{n} modules declare Probe"))),
+    }
 }
 
 /// `source`, with the literal `Probe` returns made `new`: the first

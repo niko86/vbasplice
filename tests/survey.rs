@@ -6,12 +6,15 @@
 //! [`DIRECTORY`] names. It holds one `.xlsm` per Excel, saved by hand by that
 //! Excel and named for it, so a package's stem is the only record here of
 //! which Excel saved it. For each, the survey writes the eight variants of
-//! `tests/support/variant.rs`, #29's five, #47's two and then #53's one, into a
-//! temporary directory, removed afterwards, and asks the oracle to run
-//! `Probe` in the starting package and in each variant. It prints one row
-//! per package asked: the Excel that saved it, the Excel that opened it, the
-//! variant, the verdict, and what `Probe` returned or why it failed. A
-//! variant the writer refuses is a row too, saying why.
+//! `tests/support/variant.rs`, #29's five, #47's two and then #53's one, and
+//! after them the `put` row of #61: the starting package with `Probe` made to
+//! return `"new"` by the library's own `replace_text`, as a user's `get`,
+//! edit, `put` makes it. Each goes into a temporary directory, removed
+//! afterwards, and the oracle is asked to run `Probe` in the starting package
+//! and in each written package. It prints one row per package asked: the
+//! Excel that saved it, the Excel that opened it, the variant (or `put`), the
+//! verdict, and what `Probe` returned or why it failed. A package the writer
+//! or the library refuses is a row too, saying why.
 //!
 //! The survey reports and asserts nothing about what Excel did. It fails only
 //! where the oracle's own policy fails: `EXCEL_ORACLE=require`, and no
@@ -28,7 +31,8 @@ use std::path::{Path, PathBuf};
 
 use excel_oracle::{Ran, Verdict};
 
-use support::variant::{Refusal, Variant, write};
+use support::fixture::{Package, Signature, projects};
+use support::variant::{Refusal, Variant, write, write_by_put};
 
 /// The variable naming the directory the starting packages live in. Unset is
 /// a machine with no starting packages, which says nothing about whether
@@ -44,6 +48,10 @@ const PROBE: &str = "Probe";
 
 /// The row of the starting package itself, as Excel saved it.
 const ORIGINAL: &str = "original";
+
+/// The row of `put`'s own write: the starting package with `Probe` changed
+/// by the library, as a user's `get`, edit, `put` would change it.
+const PUT: &str = "put";
 
 /// Over the starting packages and their variants: what `Probe` returns in
 /// each, as a table.
@@ -81,13 +89,22 @@ fn each_starting_package_and_its_variants_are_asked_what_probe_returns() {
         {
             let outcome = match write(&bytes, variant) {
                 Ok(written) => {
-                    let path = variants.put(&written_name(&saved_by, variant), &written.package);
+                    let path =
+                        variants.put(&written_name(&saved_by, variant.name()), &written.package);
                     Outcome::Asked(excel_oracle::asked_ran(&path, PROBE))
                 }
                 Err(refusal) => Outcome::NotWritten(refusal),
             };
             rows.push(row(variant.name(), outcome));
         }
+        let outcome = match write_by_put(&bytes) {
+            Ok(written) => {
+                let path = variants.put(&written_name(&saved_by, PUT), &written);
+                Outcome::Asked(excel_oracle::asked_ran(&path, PROBE))
+            }
+            Err(refusal) => Outcome::NotWritten(refusal),
+        };
+        rows.push(row(PUT, outcome));
     }
     eprintln!("{}", table(&rows));
 }
@@ -156,13 +173,14 @@ fn saved_by(package: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// The file a variant of the package `saved_by` names is written to: the
-/// stem and the variant, in letters, digits, dots and hyphens only, so that
-/// the oracle can watch for it by name in a window title.
-fn written_name(saved_by: &str, variant: Variant) -> String {
+/// The file the row `row` of the package `saved_by` is written to, `row`
+/// being a variant's name or [`PUT`]: the stem and the row, in letters,
+/// digits, dots and hyphens only, so that the oracle can watch for it by
+/// name in a window title.
+fn written_name(saved_by: &str, row: &str) -> String {
     format!(
         "{saved_by}-{}.xlsm",
-        variant.name().replace(", ", "-").replace(' ', "-")
+        row.replace(", ", "-").replace(' ', "-")
     )
 }
 
@@ -309,7 +327,7 @@ fn only_the_xlsm_files_directly_in_the_directory_are_starting_packages_in_order_
 fn each_variant_is_written_under_the_starting_package_stem_and_its_own_name() {
     let names: Vec<String> = Variant::ALL
         .into_iter()
-        .map(|variant| written_name("mac-16.115.3", variant))
+        .map(|variant| written_name("mac-16.115.3", variant.name()))
         .collect();
     assert_eq!(
         names,
@@ -325,7 +343,7 @@ fn each_variant_is_written_under_the_starting_package_stem_and_its_own_name() {
 
 #[test]
 fn the_two_variants_of_47_are_written_under_their_own_names() {
-    let names = Variant::SEPARATING.map(|variant| written_name("mac-16.115.3", variant));
+    let names = Variant::SEPARATING.map(|variant| written_name("mac-16.115.3", variant.name()));
     assert_eq!(
         names,
         [
@@ -337,7 +355,7 @@ fn the_two_variants_of_47_are_written_under_their_own_names() {
 
 #[test]
 fn the_variant_of_53_is_written_under_its_own_name() {
-    let names = Variant::FALLBACK.map(|variant| written_name("mac-16.115.3", variant));
+    let names = Variant::FALLBACK.map(|variant| written_name("mac-16.115.3", variant.name()));
     assert_eq!(names, ["mac-16.115.3-purge-every-module.xlsm"]);
 }
 
@@ -412,6 +430,53 @@ fn the_table_has_a_column_each_as_wide_as_its_widest_cell() {
          \x20 mac-16.115.3  macos      purge             no answer\n\
          \x20 mac-16.115.3  macos      purge, raw chunk  not written: Probe's module has no p-code\n"
     );
+}
+
+#[test]
+fn the_put_row_is_written_under_its_own_name() {
+    assert_eq!(written_name("mac-16.115.3", PUT), "mac-16.115.3-put.xlsm");
+}
+
+/// The starting package's shape, built in code: an `.xlsm` whose `Module1`
+/// holds `Probe`, returning `"old"`, ahead of its p-code, beside two
+/// document modules and a class.
+fn starting_package() -> Package {
+    let (_, project) = projects()
+        .into_iter()
+        .find(|(name, _)| *name == "plain")
+        .expect("the plain fixture project");
+    Package::new(project.build())
+}
+
+#[test]
+fn put_writes_the_starting_package_with_probe_returning_new_and_its_p_code_gone() {
+    let written = write_by_put(&starting_package().build()).expect("the put row is written");
+
+    let Ok(vbasplice::Opened::VbaProject(mut project)) = vbasplice::open(&written) else {
+        panic!("the put row reopens as a package with a VBA project");
+    };
+    let modules = project.modules().unwrap();
+    let module = modules.find("Module1").unwrap();
+    let source = modules.decode(&project.source(module).unwrap());
+    assert_eq!(
+        source.text,
+        "Attribute VB_Name = \"Module1\"\r\nOption Explicit\r\n\r\n\
+         Public Function Probe() As String\r\n    Probe = \"new\"\r\nEnd Function\r\n"
+    );
+    assert!(!module.has_p_code(), "put's write, not a stomp");
+}
+
+#[test]
+fn a_put_the_library_refuses_is_not_written_and_says_the_librarys_reason() {
+    let signed = starting_package().signed_with(Signature::Original).build();
+
+    let Err(refusal) = write_by_put(&signed) else {
+        panic!("a signed package is refused");
+    };
+    let [verdict, probe] = said(&Outcome::NotWritten(refusal));
+    assert!(verdict.starts_with("not written: "), "{verdict}");
+    assert!(verdict.contains("signed"), "{verdict}");
+    assert_eq!(probe, "");
 }
 
 /// A directory built in the temporary directory, outside the repository, and
