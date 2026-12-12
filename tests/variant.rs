@@ -430,3 +430,167 @@ fn a_probe_with_no_p_code_is_refused() {
         assert_eq!(write(&package, variant).err(), Some(Refusal::NoPCode));
     }
 }
+
+/// `Module1` as Excel for Mac saves it, each line ending in LF alone. The
+/// text is invented here, not taken from a saved package.
+const LF_SOURCE: &str = "Attribute VB_Name = \"Module1\"\nOption Explicit\n\n\
+                         Public Function Probe() As String\n    Probe = \"old\"\nEnd Function\n";
+
+/// Every package #47's two variants are written for, by name: each fixture
+/// project the purge writes, and one whose source ends its lines in LF.
+fn separating_originals() -> Vec<(&'static str, Vec<u8>)> {
+    let lf = Project::new()
+        .module(Module::document("ThisWorkbook"))
+        .module(Module::procedural("Module1").source(LF_SOURCE));
+    projects()
+        .into_iter()
+        .chain([("saved with LF", lf)])
+        .map(|(name, project)| (name, Package::new(project.build()).build()))
+        .filter(|(_, package)| write(package, Variant::Purge).is_ok())
+        .collect()
+}
+
+/// The variant written, or a panic that says which and why not.
+fn written(project: &str, original: &[u8], variant: Variant) -> Written {
+    write(original, variant)
+        .unwrap_or_else(|refusal| panic!("{} of {project:?}: {refusal:?}", variant.name()))
+}
+
+/// The comment lines `source` ends in, after `Probe`'s module as it was with
+/// the literal made `new`: each line with its LF, and its CR if it has one.
+fn padding<'a>(source: &'a [u8], was: &[u8]) -> Vec<&'a [u8]> {
+    let expected = with_new_literal(was);
+    assert!(source.starts_with(&expected));
+    let lines: Vec<&[u8]> = source[expected.len()..]
+        .split_inclusive(|&b| b == b'\n')
+        .collect();
+    assert!(lines.iter().all(|line| line.ends_with(b"\n")));
+    assert!(
+        lines
+            .iter()
+            .all(|line| line.starts_with(b"'") || *line == b"\r\n")
+    );
+    lines
+}
+
+#[test]
+fn each_variant_of_47_is_the_purge_but_for_the_source_of_probes_module() {
+    let originals = separating_originals();
+    assert!(originals.iter().any(|(name, _)| *name == "saved with LF"));
+    for (project, original) in originals {
+        let purge = written(project, &original, Variant::Purge);
+        let purged = streams(&purge.package);
+        let part = vba_project(&original).part().unwrap().to_owned();
+        for variant in Variant::SEPARATING {
+            let label = format!("{} of {project:?}", variant.name());
+            let case = written(project, &original, variant);
+            assert_eq!(case.stream, purge.stream, "{label}");
+            let module = format!("/VBA/{}", case.stream);
+            let after = streams(&case.package);
+            let paths = |streams: &[(String, Vec<u8>)]| -> Vec<String> {
+                streams.iter().map(|(path, _)| path.clone()).collect()
+            };
+            assert_eq!(paths(&after), paths(&purged), "{label}");
+            for (path, bytes) in &after {
+                let expected = if *path == module {
+                    compress(&case.source)
+                } else {
+                    stream(&purged, path).to_vec()
+                };
+                assert_eq!(*bytes, expected, "{label}: {path}");
+            }
+            for ((name, old), (new_name, new)) in parts(&original).iter().zip(parts(&case.package))
+            {
+                assert_eq!(*name, new_name, "{label}");
+                assert!(*name == part || *old == new, "{label}: {name}");
+            }
+
+            let (mut before, mut after) = (vba_project(&original), vba_project(&case.package));
+            let (old_modules, modules) = (before.modules().unwrap(), after.modules().unwrap());
+            for (was, module) in old_modules.iter().zip(modules.iter()) {
+                let (old, new) = (before.source(was).unwrap(), after.source(module).unwrap());
+                if module.stream_name() == case.stream {
+                    assert_eq!(new, case.source, "{label}");
+                    assert!(!padding(&new, &old).is_empty(), "{label}");
+                } else {
+                    assert_eq!(new, old, "{label}: {}", module.display_name());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_raw_chunk_with_its_own_line_endings_is_one_raw_chunk_padded_as_the_source_ends_lines() {
+    for (project, original) in separating_originals() {
+        let label = format!("own line endings of {project:?}");
+        let case = written(project, &original, Variant::PurgeRawChunkOwnEndings);
+        let module = format!("/VBA/{}", case.stream);
+        let container = stream(&streams(&case.package), &module).to_vec();
+        assert_eq!(case.source.len(), CHUNK, "{label}");
+        assert_eq!(
+            container,
+            [&[0x01][..], &RAW_HEADER, &case.source].concat(),
+            "{label}"
+        );
+        if project == "saved with LF" {
+            assert!(!case.source.contains(&b'\r'), "{label}: LF throughout");
+            let lines = padding(&case.source, LF_SOURCE.as_bytes());
+            assert!(lines.iter().all(|line| line.starts_with(b"'")), "{label}");
+        } else {
+            // A source saved with CRLF is padded just as the raw chunk is.
+            let raw = written(project, &original, Variant::PurgeRawChunk);
+            assert_eq!(case.source, raw.source, "{label}");
+        }
+    }
+}
+
+#[test]
+fn the_compressed_chunk_is_the_raw_chunks_crlf_lines_in_one_compressed_chunk() {
+    for (project, original) in separating_originals() {
+        let label = format!("compressed chunk of {project:?}");
+        let case = written(project, &original, Variant::PurgeCompressedChunk);
+        let module = format!("/VBA/{}", case.stream);
+        let container = stream(&streams(&case.package), &module).to_vec();
+        assert_eq!(case.source.len(), CHUNK, "{label}");
+        let headers = chunk_headers(&container);
+        assert_eq!(headers.len(), 1, "{label}");
+        assert_eq!(
+            headers[0] & 0xF000,
+            0xB000,
+            "{label}: signature 0b011, flag 1"
+        );
+        assert_eq!(decompress(&container).unwrap(), case.source, "{label}");
+
+        // Its lines break where the raw chunk's do: only their letters differ.
+        let raw = written(project, &original, Variant::PurgeRawChunk);
+        let breaks = |source: &[u8]| -> Vec<usize> {
+            (0..source.len()).filter(|&i| source[i] == b'\n').collect()
+        };
+        assert_eq!(breaks(&case.source), breaks(&raw.source), "{label}");
+        if project == "saved with LF" {
+            let lines = padding(&case.source, LF_SOURCE.as_bytes());
+            assert_eq!(lines[0], b"\r\n", "{label}: CRLF after the LF source");
+            assert!(lines.iter().all(|line| line.ends_with(b"\r\n")), "{label}");
+        }
+    }
+}
+
+#[test]
+fn the_variants_of_47_refuse_what_the_purge_refuses() {
+    let mut originals: Vec<Vec<u8>> = packages().into_iter().map(|(_, p)| p.build()).collect();
+    originals.extend(
+        projects()
+            .into_iter()
+            .map(|(_, project)| Package::new(project.build()).build()),
+    );
+    let mut refused = 0;
+    for original in originals {
+        let purge = write(&original, Variant::Purge).err();
+        refused += usize::from(purge.is_some());
+        for variant in Variant::SEPARATING {
+            assert_eq!(write(&original, variant).err(), purge, "{}", variant.name());
+        }
+    }
+    assert!(refused > 0);
+}

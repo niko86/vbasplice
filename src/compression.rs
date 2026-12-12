@@ -410,6 +410,52 @@ mod tests {
         assert_eq!(round_trip(&noise), padded);
     }
 
+    /// A raw chunk as [MS-OVBA] lays it out, from the spec's own steps rather
+    /// than from the codec's constants: Pack CompressedChunkSize (2.4.1.3.13)
+    /// stores the chunk's 4098 bytes less three, Pack CompressedChunkFlag
+    /// (2.4.1.3.16) puts 0 in bit 15, and Pack CompressedChunkSignature
+    /// (2.4.1.3.14) puts 0b011 in bits 12 to 14. Compressing a RawChunk
+    /// (2.4.1.3.10) then copies the chunk's bytes, with no flag bytes, and
+    /// pads them with 0x00 to 4096. 2.4.1.1.5 holds the size of a raw chunk
+    /// at exactly 4095.
+    fn spec_raw_chunk(data: &[u8]) -> Vec<u8> {
+        assert!(data.len() <= 4096);
+        let (size, signature, flag) = ((2 + 4096 - 3) as u16, 0b011_u16, 0_u16);
+        let header = (size & 0x0FFF) | (signature << 12) | (flag << 15);
+        let mut chunk = header.to_le_bytes().to_vec();
+        chunk.extend_from_slice(data);
+        chunk.resize(2 + 4096, 0x00);
+        chunk
+    }
+
+    #[test]
+    fn a_raw_chunk_is_the_spec_bytes_exactly() {
+        // The header, written out: size 0xFFF, signature 0b011, flag 0.
+        assert_eq!(spec_raw_chunk(b"")[..2], [0xFF, 0x3F]);
+        assert_eq!(spec_raw_chunk(b"")[..2], RAW_HEADER);
+
+        // One whole chunk, as the survey's raw-chunk variant stores: the
+        // header, then the 4096 bytes as they are, and nothing after them,
+        // not even an empty chunk for the boundary the data ends on.
+        let whole = noise(4096, 256, 3);
+        assert_eq!(
+            compress(&whole),
+            [&[0x01][..], &spec_raw_chunk(&whole)].concat()
+        );
+
+        // Two raw chunks, the second short: it is padded to 4096 with zeros.
+        let data = noise(4096 + 3700, 256, 4);
+        let (first, last) = data.split_at(4096);
+        let container = [&[0x01][..], &spec_raw_chunk(first), &spec_raw_chunk(last)].concat();
+        assert_eq!(compress(&data), container);
+
+        // Two whole raw chunks end on the second boundary.
+        let data = noise(8192, 256, 5);
+        let (first, second) = data.split_at(4096);
+        let container = [&[0x01][..], &spec_raw_chunk(first), &spec_raw_chunk(second)].concat();
+        assert_eq!(compress(&data), container);
+    }
+
     /// `count` bytes in which no three in a row occur twice, so the matcher
     /// finds nothing in them: pairs that spell a counter, the high byte from
     /// 0x80 up and the low byte below 0x80, so that any three bytes in a row

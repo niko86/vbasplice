@@ -5,12 +5,13 @@
 //! The starting packages are kept outside every repository, in the directory
 //! [`DIRECTORY`] names. It holds one `.xlsm` per Excel, saved by hand by that
 //! Excel and named for it, so a package's stem is the only record here of
-//! which Excel saved it. For each, the survey writes the five variants of
-//! `tests/support/variant.rs` into a temporary directory, removed afterwards,
-//! and asks the oracle to run `Probe` in the starting package and in each
-//! variant. It prints one row per package asked: the Excel that saved it, the
-//! Excel that opened it, the variant, the verdict, and what `Probe` returned
-//! or why it failed. A variant the writer refuses is a row too, saying why.
+//! which Excel saved it. For each, the survey writes the seven variants of
+//! `tests/support/variant.rs`, #29's five and then #47's two, into a
+//! temporary directory, removed afterwards, and asks the oracle to run
+//! `Probe` in the starting package and in each variant. It prints one row
+//! per package asked: the Excel that saved it, the Excel that opened it, the
+//! variant, the verdict, and what `Probe` returned or why it failed. A
+//! variant the writer refuses is a row too, saying why.
 //!
 //! The survey reports and asserts nothing about what Excel did. It fails only
 //! where the oracle's own policy fails: `EXCEL_ORACLE=require`, and no
@@ -73,7 +74,7 @@ fn each_starting_package_and_its_variants_are_asked_what_probe_returns() {
             ORIGINAL,
             Outcome::Asked(excel_oracle::asked_ran(&package, PROBE)),
         ));
-        for variant in Variant::ALL {
+        for variant in Variant::ALL.into_iter().chain(Variant::SEPARATING) {
             let outcome = match write(&bytes, variant) {
                 Ok(written) => {
                     let path = variants.put(&written_name(&saved_by, variant), &written.package);
@@ -314,6 +315,18 @@ fn each_variant_is_written_under_the_starting_package_stem_and_its_own_name() {
             "mac-16.115.3-purge.xlsm",
             "mac-16.115.3-purge-several-chunks.xlsm",
             "mac-16.115.3-purge-raw-chunk.xlsm",
+        ]
+    );
+}
+
+#[test]
+fn the_two_variants_of_47_are_written_under_their_own_names() {
+    let names = Variant::SEPARATING.map(|variant| written_name("mac-16.115.3", variant));
+    assert_eq!(
+        names,
+        [
+            "mac-16.115.3-purge-raw-chunk-own-line-endings.xlsm",
+            "mac-16.115.3-purge-compressed-chunk-CRLF-padding.xlsm",
         ]
     );
 }
