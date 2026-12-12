@@ -18,6 +18,7 @@ use crate::fingerprint::Scheme;
 use crate::help::Topic;
 use crate::modules::Modules;
 use crate::open::Opened;
+use crate::replace::{Dropped, Replaced};
 
 /// What one verb found: the payload for the envelope and the same facts in
 /// the shape human output takes.
@@ -470,6 +471,64 @@ pub fn fingerprint(opened: Opened, scheme: Scheme) -> Result<Answer> {
         .collect();
     let answer = Answer::rows(list, FINGERPRINT_HEADERS, rows)?;
     Ok(warn_of_assumed(answer, fingerprints.assumed_code_page))
+}
+
+/// The columns of `put`.
+const PUT_HEADERS: &[&str] = &[
+    "MODULE",
+    "CHANGED",
+    "WRITTEN TO",
+    "P-CODE DROPPED",
+    "CACHE DROPPED",
+];
+
+/// The payload of `put --json`.
+#[derive(Serialize)]
+struct PutFields<'a> {
+    changed: bool,
+    module: &'a str,
+    written_to: Option<&'a str>,
+    dropped: DroppedFields,
+}
+
+/// What a write dropped, as `put --json` gives it.
+#[derive(Serialize)]
+struct DroppedFields {
+    p_code: bool,
+    project_cache: bool,
+}
+
+/// What `put` answers: what [`replace`](crate::replace()) did, and
+/// `written_to`, the path the bytes were written to, or `None` where nothing
+/// was written.
+///
+/// Nothing is written when nothing changed and the write was in place; with
+/// `--out`, the input's bytes are copied there, so `written_to` names it.
+pub fn put(replaced: &Replaced, written_to: Option<&str>) -> Result<Answer> {
+    let Dropped {
+        p_code,
+        project_cache,
+    } = replaced.dropped;
+    let row = vec![
+        replaced.module.clone(),
+        yes_no(replaced.changed),
+        written_to.unwrap_or_default().to_owned(),
+        yes_no(p_code),
+        yes_no(project_cache),
+    ];
+    Answer::rows(
+        PutFields {
+            changed: replaced.changed,
+            module: &replaced.module,
+            written_to,
+            dropped: DroppedFields {
+                p_code,
+                project_cache,
+            },
+        },
+        PUT_HEADERS,
+        vec![row],
+    )
 }
 
 /// `answer`, warning of the code page chosen for a project that records

@@ -80,6 +80,43 @@ pub enum Command {
         raw: bool,
     },
 
+    /// Replace a module's source: the mirror of `get`.
+    ///
+    /// The module's p-code and the project's cache are dropped, so that
+    /// every Office compiles the new source, and every other stream is left
+    /// byte-identical. The other modules keep their p-code. A source equal to
+    /// the stored one writes nothing. Only a VBA project given on its own is
+    /// written so far, not a package. A bare VBA project's signature cannot
+    /// be checked, because signatures live in the package beside it, so check
+    /// that the package it came from is not signed. Writes are not yet proved
+    /// by Excel.
+    #[command(after_help = "Example:\n  vbasplice put vbaProject.bin Module1 Module1.bas --raw")]
+    Put {
+        /// The VBA project to write. Written in place, through a temporary
+        /// file and a rename, unless --out is given.
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+
+        /// The module, by its name, without regard to case.
+        #[arg(value_name = "MODULE")]
+        module: String,
+
+        /// The new source, whole, as get prints it, with its Attribute
+        /// VB_Name line: a path, or - for stdin.
+        #[arg(value_name = "SOURCE")]
+        source: PathBuf,
+
+        /// Store the source's bytes exactly as given: in the project's code
+        /// page, with its line endings as they are. Required for now.
+        #[arg(long)]
+        raw: bool,
+
+        /// Write the result here instead, leaving FILE untouched. An existing
+        /// file at this path is replaced.
+        #[arg(long, value_name = "PATH")]
+        out: Option<PathBuf>,
+    },
+
     /// Fingerprint each module and the VBA project as a whole: hashes that
     /// do not change with whichever Office last saved the package, under
     /// scheme fp2 unless another is asked for. Modules are listed in order of

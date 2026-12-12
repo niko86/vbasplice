@@ -90,6 +90,19 @@ Changes to the envelope are additive, so a consumer must:
 
 A field that does not apply is null rather than absent, so every member of a
 list carries the keys the others carry.
+
+WHAT PUT ANSWERS
+
+  changed     true when the new source differs from the stored one. When it
+              does not, nothing is dropped and nothing is written in place.
+  module      The module written: its Unicode name, or its name if it has none.
+  written_to  The path written to, or null when nothing was written in place.
+              With --out it is that path, even when nothing changed, because
+              the input's bytes are copied there.
+  dropped     {{\"p_code\": ..., \"project_cache\": ...}}: whether the module's
+              p-code, and the project cache (_VBA_PROJECT past its header and
+              the __SRP_* streams), were there to drop. Both are false when
+              nothing changed.
 "
     )
 }

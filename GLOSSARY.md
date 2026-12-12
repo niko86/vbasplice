@@ -1,6 +1,6 @@
 # vbasplice
 
-A command-line tool that reads the VBA project inside an Office package without Office. It exists so that a caller can see and fingerprint a package's macros without opening Excel. Writing is a later concern.
+A command-line tool that reads the VBA project inside an Office package without Office. It exists so that a caller can see and fingerprint a package's macros without opening Excel, and replace a module's source without it.
 
 ## Language
 
@@ -70,7 +70,7 @@ _Avoid_: version, algorithm, format
 The fingerprint of a whole VBA project: its modules' fingerprints taken in order of name, together with its references' GUIDs and versions. Where a module or reference sits in the project, and where a machine found a reference, play no part.
 _Avoid_: package hash, file hash
 
-### Writing (not yet built)
+### Writing
 
 **Stomp**:
 Replacing a module's source while keeping its p-code, so that an Office build matching the p-code still runs the old code. vbasplice never does this.
