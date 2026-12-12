@@ -4,17 +4,17 @@
 //! an [`Answer`](vbasplice::Answer) or an [`Error`], the library renders it,
 //! and this puts the two streams where they go and exits. This is also the
 //! only code that touches the filesystem: the library works on bytes it is
-//! handed.
+//! handed, and gives bytes back for this to write.
 
 mod cli;
 
-use std::io::{ErrorKind, IsTerminal, Write};
+use std::io::{ErrorKind, IsTerminal, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
 use clap::Parser;
 
-use vbasplice::{EXIT_SUCCESS, Error, OutputMode, Rendered, answer, render};
+use vbasplice::{Answer, EXIT_SUCCESS, Error, OutputMode, Rendered, answer, render};
 
 use crate::cli::{Cli, Command};
 
@@ -49,8 +49,68 @@ fn run(command: Command) -> vbasplice::Result<vbasplice::Answer> {
         Command::Fingerprint { file, scheme } => {
             answer::fingerprint(vbasplice::open(&read(&file)?)?, scheme)
         }
+        Command::Put {
+            file,
+            module,
+            source,
+            raw,
+            out,
+        } => put(&file, &module, &source, raw, out.as_deref()),
         Command::Version => answer::version(),
     }
+}
+
+/// `put`: read the VBA project and the source, replace, and put the bytes
+/// where they go.
+///
+/// Every guard runs in the library before anything is written, and the write
+/// itself goes through a temporary file and a rename, so any failure leaves
+/// FILE as it was. A replace that changed nothing writes nothing in place,
+/// and copies the input's own bytes to `--out`, as xlsplice's ADR-0003 does.
+fn put(
+    file: &Path,
+    module: &str,
+    source: &Path,
+    raw: bool,
+    out: Option<&Path>,
+) -> vbasplice::Result<Answer> {
+    if !raw {
+        return Err(Error::usage(
+            "put reads its source as UTF-8 unless --raw is given, and that is not built \
+             yet; give --raw to store the source's bytes as they are, in the project's \
+             code page",
+        ));
+    }
+    let input = read(file)?;
+    let source = match source == Path::new("-") {
+        true => stdin()?,
+        false => read(source)?,
+    };
+    let replaced = vbasplice::replace(&input, module, &source)?;
+    let written_to = match (&replaced.bytes, out) {
+        (Some(bytes), _) => {
+            let destination = out.unwrap_or(file);
+            atomic::replace(destination, bytes)?;
+            Some(destination)
+        }
+        (None, Some(out)) => {
+            atomic::replace(out, &input)?;
+            Some(out)
+        }
+        (None, None) => None,
+    };
+    let written_to = written_to.map(|path| path.display().to_string());
+    answer::put(&replaced, written_to.as_deref())
+}
+
+/// Everything on stdin: a source given as `-`.
+fn stdin() -> vbasplice::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    std::io::stdin()
+        .lock()
+        .read_to_end(&mut bytes)
+        .map_err(|err| Error::unreadable(format!("stdin cannot be read: {err}")))?;
+    Ok(bytes)
 }
 
 /// The bytes of the file at `path`: the one place vbasplice reads a file.
@@ -101,4 +161,145 @@ fn write(rendered: Rendered) -> ExitCode {
         .and_then(|()| stdout.flush());
     eprint!("{}", rendered.stderr);
     ExitCode::from(rendered.exit)
+}
+
+/// Putting bytes at a path so that nothing ever sees half of them.
+///
+/// Adapted from xlsplice's `src/atomic.rs` at its revision 74e56a2, which has
+/// the same owner and licence. The bytes go to a temporary file beside the
+/// destination and are then renamed onto it, which is atomic on one
+/// filesystem, so a crash or a kill leaves either the file that was there or
+/// the file that was asked for. That is what lets every non-zero exit promise
+/// nothing was written. Beside the destination rather than in a system
+/// temporary directory, because a rename across filesystems is a copy and a
+/// copy is not atomic.
+///
+/// Failures here are `internal`: the frozen exit-code table has no code for
+/// the disk.
+mod atomic {
+    use std::fs::{self, File};
+    use std::io::Write;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use vbasplice::{Error, Result};
+
+    /// Enough to keep two writes in one process out of each other's way.
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+
+    /// A file that removes itself unless it became the destination.
+    struct Temporary {
+        path: PathBuf,
+        /// Whether the rename took it, and with it the job of removing it.
+        given_away: bool,
+    }
+
+    impl Temporary {
+        /// Beside `destination`, so that the rename that follows stays on one
+        /// filesystem. The name carries the destination's, the process id and
+        /// an ordinal, so two writes at once do not meet, and ends in `.tmp`,
+        /// so a file a crash leaves behind says what it is. It does not start
+        /// with a dot: xlsplice found (its #48) that an SMB share can leave a
+        /// dot-named file's Hidden bit on the destination after the rename.
+        fn beside(destination: &Path) -> Self {
+            let name = destination
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let ordinal = NEXT.fetch_add(1, Ordering::Relaxed);
+            Temporary {
+                path: destination.with_file_name(format!(
+                    "{name}.vbasplice-{}-{ordinal}.tmp",
+                    std::process::id()
+                )),
+                given_away: false,
+            }
+        }
+
+        /// Make the file the destination. A rename that fails gives nothing
+        /// away, so the file is still this one's to remove.
+        fn rename_to(mut self, destination: &Path) -> std::io::Result<()> {
+            fs::rename(&self.path, destination)?;
+            self.given_away = true;
+            Ok(())
+        }
+    }
+
+    impl Drop for Temporary {
+        fn drop(&mut self) {
+            if !self.given_away {
+                let _ = fs::remove_file(&self.path);
+            }
+        }
+    }
+
+    /// Put `bytes` at `destination`, replacing whatever was there.
+    ///
+    /// A failure anywhere leaves the destination as it was and takes the
+    /// temporary file with it.
+    pub fn replace(destination: &Path, bytes: &[u8]) -> Result<()> {
+        let temporary = Temporary::beside(destination);
+        let written = File::create(&temporary.path).and_then(|mut file| {
+            file.write_all(bytes)?;
+            // Flushed before the rename, so that the file the rename
+            // publishes is the whole of it.
+            file.sync_all()
+        });
+        written.map_err(|err| {
+            Error::internal(format!(
+                "cannot write beside {}: {err}. Nothing was written.",
+                destination.display()
+            ))
+        })?;
+        temporary.rename_to(destination).map_err(|err| {
+            Error::internal(format!(
+                "cannot replace {}: {err}. Nothing was written.",
+                destination.display()
+            ))
+        })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_rename_that_fails_takes_the_temporary_file_with_it() {
+            let dir = std::env::temp_dir().join(format!(
+                "vbasplice-atomic-{}-unrenameable",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            // A directory with something in it cannot be renamed over, so
+            // this fails at the rename rather than before it: the one path
+            // that leaves a file to clean up.
+            let occupied = dir.join("occupied");
+            fs::create_dir_all(&occupied).unwrap();
+            fs::write(occupied.join("held"), b"x").unwrap();
+
+            let err = replace(&occupied, b"one").expect_err("a directory is in the way");
+
+            assert!(err.message().contains("Nothing was written"), "{err}");
+            let left: Vec<_> = fs::read_dir(&dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            assert_eq!(
+                left,
+                ["occupied"],
+                "the temporary file must not outlive the failure"
+            );
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn the_temporary_file_sits_beside_the_destination_named_plainly() {
+            let temporary = Temporary::beside(Path::new("/somewhere/else/vbaProject.bin"));
+            let name = temporary.path.file_name().unwrap().to_string_lossy();
+
+            assert_eq!(temporary.path.parent(), Some(Path::new("/somewhere/else")));
+            assert!(name.starts_with("vbaProject.bin.vbasplice-"), "{name}");
+            assert!(name.ends_with(".tmp"), "{name}");
+        }
+    }
 }
