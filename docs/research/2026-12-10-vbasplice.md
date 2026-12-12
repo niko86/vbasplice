@@ -42,7 +42,8 @@ what was seen, not observed), or **Not checked**.
    `__SRP_*` streams removed ("MUST NOT be present on write", [MS-OVBA] 2.2.6), module
    p-code dropped and `MODULEOFFSET` set to 0. LibreOffice writes VBA projects in exactly
    that form. That Excel then opens the file and runs the new source is **reported** by
-   Mandiant and NVISO for `.doc`/`.xls`/`.pub`, and **Not checked** here for `.xlsm`.
+   Mandiant and NVISO for `.doc`/`.xls`/`.pub`, and was **Not checked** here for `.xlsm`.
+   Excel for Mac 16.115.3 has since done it for a package it saved (§9, #29).
 5. **The container can be edited in place, sector by sector.** CFB is a FAT file system in a
    file; a stream is rewritten through its existing chain, growing into free or appended
    sectors. With `cfb` 0.17.0 in place over a `Cursor<Vec<u8>>`, replacing one module
@@ -234,7 +235,7 @@ only (§6). Excel's output is up to about 16% larger, consistent with a cheaper 
   same way); Excel 2010 and 2013; whether keeping the module p-code under version 0xFFFF is
   accepted as readily as dropping it; whether a cache-less project raises Excel's repair
   dialog. The Walmart Labs stomping write-up that the security literature cites returned
-  HTTP 403 and was not read.
+  HTTP 403 and was not read. Excel for Mac 16.115.3 has since answered part of this (§9).
 
 ## 4. Signatures
 
@@ -431,16 +432,35 @@ caches kept): it runs the old code on matching Excel, and analysis tools flag it
    dialog, runs `Probe` (Excel's AppleScript `run VB macro`, **Not checked**), and reads the
    answer. Expected: stomp gives `"old"` on the Excel that saved the fixture; the other two
    give `"new"` everywhere. This also tells whether module p-code may be kept.
+
+   **Answered for the purge on Excel for Mac 16.115.3** (2026-12-11, one package that build
+   saved; the table is on #29). Every variant opened clean. Stomp gave `"old"` and purge
+   gave `"new"`, as expected. Version-only did not give `"new"`. It keeps `_VBA_PROJECT`'s
+   cache and the `__SRP_*` streams with the version made `0xFFFF`, and `Probe` answered
+   `#NAME?`: no value came back on the Excel that saved it.
+   `Probe` was run from a formula, not `run VB macro` (excel-oracle's ADR-0002).
+   **Still open:** Windows 32-bit and 64-bit, and the cross runs (saved by one Excel,
+   opened by another) that settle whether module p-code may be kept (#37).
 2. **Does Excel accept the spec compressor's output?** It differs from Excel's own; Evil
    Clippy, OfficePurge and LibreOffice ship similar encoders and report working files, but
    none of that was observed here. Test: the same oracle case, plus one source over 4096
    bytes (several chunks) and one with a raw chunk.
+
+   **Partly answered on Excel for Mac 16.115.3** (#29). The purge in one chunk and in
+   several loaded and gave `"new"`. So that Excel accepts the spec compressor's compressed
+   chunks, in the module's source and in `dir`. The raw-chunk purge opened clean, but
+   Visual Basic did not load the module, and Excel then offered to repair. vbasplice reads
+   it back correctly. **Still open:** why the raw chunk fails, which is #47's question, and
+   Windows (#37).
 3. **Is decompressed source byte-stable across Excel versions that save an unchanged
    project?** If not, the fingerprint needs more normalisation than line endings. Test: a
    read-only pass over the corpus (Excel 14 and 16 packages), and a fixture saved by Mac and
    Windows Excel from the same source.
 
 Lesser unknowns: whether a cache-less project raises the repair dialog (the oracle would
-see it); how Excel treats a present-but-invalid signature; whether purged p-code left in free
-sectors matters to the caller (removing it means rewriting the whole container, which the
-splice rule forbids, so it would be a separate, explicit operation).
+see it). On Excel for Mac 16.115.3 it does not. Both purges that loaded opened clean, with
+every `__SRP_*` removed and the changed module's p-code dropped. The other modules' p-code
+was kept, as the purge keeps it. Windows is open (#29, #37). Also open: how Excel treats a
+present-but-invalid signature; whether purged p-code left in free sectors matters to the
+caller (removing it means rewriting the whole container, which the splice rule forbids, so it
+would be a separate, explicit operation).
