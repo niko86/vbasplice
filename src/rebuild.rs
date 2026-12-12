@@ -139,22 +139,26 @@ pub(crate) fn rebuild(bytes: &[u8], part: &str, content: &[u8]) -> Result<Vec<u8
 
 /// Every entry of the container, in the order of its central directory, as
 /// the `zip` crate reads it.
+///
+/// The reader opened this same container before the rebuild was reached, so
+/// opening it again cannot fail on anything the input holds, and a failure
+/// there is a bug. Reading an entry can: the reader read only the VBA project
+/// part, and `by_index_raw` reads each entry's local header where the
+/// directory says it starts, failing when no local header is there, before
+/// the check below can say so. That failure is the same refusal.
 fn entries(bytes: &[u8]) -> Result<Vec<Entry>> {
     let mut archive = ZipArchive::new(Cursor::new(bytes))
         .map_err(|err| Error::internal(format!("the package cannot be read again: {err}")))?;
+    let misplaced = || unwritable("has an entry that is not where its directory says");
     (0..archive.len())
         .map(|index| {
-            let entry = archive
-                .by_index_raw(index)
-                .map_err(|err| Error::internal(format!("entry {index} cannot be read: {err}")))?;
+            let entry = archive.by_index_raw(index).map_err(|_| misplaced())?;
             let local = to_usize(entry.header_start())?;
             let at = to_usize(entry.central_header_start())?;
             if bytes.get(local..local + 4) != Some(&LOCAL_HEADER[..])
                 || bytes.get(at..at + 4) != Some(&CENTRAL_HEADER[..])
             {
-                return Err(unwritable(
-                    "has an entry that is not where its directory says",
-                ));
+                return Err(misplaced());
             }
             let length =
                 46 + u16_at(bytes, at + 28)? + u16_at(bytes, at + 30)? + u16_at(bytes, at + 32)?;

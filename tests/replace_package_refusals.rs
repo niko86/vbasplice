@@ -174,15 +174,21 @@ fn a_zip64_end_record_between_the_directory_and_the_end_record_is_refused() {
 }
 
 #[test]
-#[ignore = "the zip crate reads each local header before the rebuild checks it, and \
-            fails first, so replace gives back internal, not refused"]
 fn an_entry_whose_local_header_is_not_where_its_directory_says_is_refused() {
-    let mut container = package();
-    let at = central_record(&container, "xl/worksheets/sheet1.xml");
-    let moved = u32_at(&container, at + 42) + 1;
-    container[at + 42..at + 46].copy_from_slice(&moved.to_le_bytes());
+    let container = with_local_header_moved(&package());
 
     assert_refused(&container, "not where its directory says");
+}
+
+/// `package` with the central directory record of an entry other than the
+/// VBA project part saying its local header starts a byte later than it
+/// does, so the reader, which reads only that part, still reads the package.
+fn with_local_header_moved(package: &[u8]) -> Vec<u8> {
+    let mut bytes = package.to_vec();
+    let at = central_record(&bytes, "xl/worksheets/sheet1.xml");
+    let moved = u32_at(&bytes, at + 42) + 1;
+    bytes[at + 42..at + 46].copy_from_slice(&moved.to_le_bytes());
+    bytes
 }
 
 /// A fresh directory of its own under Cargo's scratch directory for
@@ -204,6 +210,7 @@ fn a_put_to_a_container_the_rebuild_refuses_writes_nothing() {
         ("zip64-end", with_zip64_end(&package, &[8, 10, 12, 16])),
         ("zip64-field", with_zip64_field(&package, 42)),
         ("more-than-the-directory", with_zip64_end(&package, &[])),
+        ("local-header-moved", with_local_header_moved(&package)),
     ] {
         let dir = dir(name);
         let file = dir.join("Book1.xlsm");
