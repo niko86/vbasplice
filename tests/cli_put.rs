@@ -221,7 +221,7 @@ fn a_put_that_fails_writes_nothing() {
         }));
         bytes
     };
-    let package = Package::new(project()).build();
+    let signed = Package::new(project()).signed().build();
     let other = b"Attribute VB_Name = \"Module2\"\r\n";
     assert_eq!(fails("unknown", &project(), "Module9", NEW, true), 3);
     assert_eq!(fails("designer", &project(), "UserForm1", NEW, true), 4);
@@ -237,7 +237,7 @@ fn a_put_that_fails_writes_nothing() {
         fails("raw-chunk", &project(), "Module1", &raw_chunk, true),
         4
     );
-    assert_eq!(fails("package", &package, "Module1", NEW, true), 4);
+    assert_eq!(fails("signed", &signed, "Module1", NEW, true), 4);
     assert_eq!(fails("utf-8", &project(), "Module1", NEW, false), 2);
 }
 

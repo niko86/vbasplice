@@ -832,9 +832,13 @@ fn put(file: &mut CompoundFile<Cursor<Vec<u8>>>, path: &str, bytes: &[u8]) {
 pub const VBA_PROJECT_PART: &str = "xl/vbaProject.bin";
 
 /// A package, built by [`Package::build`]: a workbook with one sheet, and
-/// a VBA project reached from the workbook by relationship.
+/// a VBA project reached from the workbook by relationship. [`host`] makes
+/// it another kind of package, with another main document.
+///
+/// [`host`]: Package::host
 #[derive(Debug, Clone)]
 pub struct Package {
+    host: Host,
     vba_project: Option<Vec<u8>>,
     vba_project_part: String,
     signatures: Vec<Signature>,
@@ -845,6 +849,7 @@ impl Package {
     /// A package holding `vba_project` at `xl/vbaProject.bin`.
     pub fn new(vba_project: Vec<u8>) -> Self {
         Self {
+            host: Host::Xlsm,
             vba_project: Some(vba_project),
             vba_project_part: VBA_PROJECT_PART.to_owned(),
             signatures: Vec::new(),
@@ -867,6 +872,15 @@ impl Package {
             "the VBA project part sits under xl/"
         );
         self.vba_project_part = part.to_owned();
+        self
+    }
+
+    /// Make the package `host`'s: its main document, and the folder it and
+    /// the VBA project part sit in, are that application's.
+    pub fn host(mut self, host: Host) -> Self {
+        let file = self.vba_project_part.strip_prefix("xl/").unwrap();
+        self.vba_project_part = format!("{}/{file}", host.folder());
+        self.host = host;
         self
     }
 
@@ -894,26 +908,39 @@ impl Package {
     /// The bytes of the zip container.
     pub fn build(&self) -> Vec<u8> {
         let (folder, file) = self.vba_project_part.rsplit_once('/').unwrap();
+        let host = self.host;
+        let document = format!("{}/{}", host.folder(), host.document());
 
-        let mut content_types = String::from(
+        let mut content_types = format!(
             r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.ms-excel.sheet.macroEnabled.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#,
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/{document}" ContentType="{}"/>"#,
+            host.content_type()
         );
-        let mut workbook_rels = vec![relationship(
-            "rId1",
-            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet",
-            "worksheets/sheet1.xml",
-        )];
+        let mut document_rels = Vec::new();
+        let mut sheets = Vec::new();
+        if let Some((sheet, content_type, bytes)) = host.sheet() {
+            content_types.push_str(&format!(
+                r#"<Override PartName="/xl/{sheet}" ContentType="{content_type}"/>"#
+            ));
+            document_rels.push(relationship(
+                "rId1",
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet",
+                sheet,
+            ));
+            sheets.push((format!("xl/{sheet}"), bytes));
+        }
         let mut parts: Vec<(String, Vec<u8>)> = Vec::new();
         if let Some(vba_project) = &self.vba_project {
             content_types.push_str(&format!(
                 r#"<Override PartName="/{}" ContentType="application/vnd.ms-office.vbaProject"/>"#,
                 self.vba_project_part
             ));
-            workbook_rels.push(relationship(
+            document_rels.push(relationship(
                 "rId2",
                 "http://schemas.microsoft.com/office/2006/relationships/vbaProject",
-                self.vba_project_part.strip_prefix("xl/").unwrap(),
+                self.vba_project_part
+                    .strip_prefix(&format!("{}/", host.folder()))
+                    .unwrap(),
             ));
             parts.push((self.vba_project_part.clone(), vba_project.clone()));
             let mut signature_rels = Vec::new();
@@ -941,17 +968,17 @@ impl Package {
                 relationships(&[relationship(
                     "rId1",
                     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument",
-                    "xl/workbook.xml",
+                    &document,
                 )])
                 .into_bytes(),
             ),
-            ("xl/workbook.xml".to_owned(), WORKBOOK.as_bytes().to_vec()),
+            (document.clone(), host.document_bytes()),
             (
-                "xl/_rels/workbook.xml.rels".to_owned(),
-                relationships(&workbook_rels).into_bytes(),
+                format!("{}/_rels/{}.rels", host.folder(), host.document()),
+                relationships(&document_rels).into_bytes(),
             ),
-            ("xl/worksheets/sheet1.xml".to_owned(), SHEET.as_bytes().to_vec()),
         ];
+        all.extend(sheets);
         all.extend(parts);
         all.extend(self.extra.iter().cloned());
 
@@ -963,6 +990,80 @@ impl Package {
             zip.write_all(&bytes).unwrap();
         }
         zip.finish().unwrap().into_inner()
+    }
+}
+
+/// The application a package is for, which its main document says by its
+/// content type. The parts of every kind but [`Xlsm`](Host::Xlsm) are
+/// invented: a main document of the right name and content type, and in an
+/// `.xlsb` one sheet, each of invented bytes where Office's are binary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Host {
+    /// An Excel workbook with macros, in XML: the default.
+    Xlsm,
+    /// An Excel workbook with macros, in binary parts.
+    Xlsb,
+    /// A Word document with macros.
+    Docm,
+    /// A PowerPoint presentation with macros.
+    Pptm,
+}
+
+impl Host {
+    /// The folder the main document and the VBA project part sit in.
+    pub fn folder(self) -> &'static str {
+        match self {
+            Host::Xlsm | Host::Xlsb => "xl",
+            Host::Docm => "word",
+            Host::Pptm => "ppt",
+        }
+    }
+
+    /// The main document's name in [`folder`](Self::folder).
+    fn document(self) -> &'static str {
+        match self {
+            Host::Xlsm => "workbook.xml",
+            Host::Xlsb => "workbook.bin",
+            Host::Docm => "document.xml",
+            Host::Pptm => "presentation.xml",
+        }
+    }
+
+    /// The main document's content type, as Office writes it.
+    pub fn content_type(self) -> &'static str {
+        match self {
+            Host::Xlsm => "application/vnd.ms-excel.sheet.macroEnabled.main+xml",
+            Host::Xlsb => "application/vnd.ms-excel.sheet.binary.macroEnabled.main",
+            Host::Docm => "application/vnd.ms-word.document.macroEnabled.main+xml",
+            Host::Pptm => "application/vnd.ms-powerpoint.presentation.macroEnabled.main+xml",
+        }
+    }
+
+    fn document_bytes(self) -> Vec<u8> {
+        match self {
+            Host::Xlsm => WORKBOOK.as_bytes().to_vec(),
+            Host::Xlsb => invented(48),
+            Host::Docm => DOCUMENT.as_bytes().to_vec(),
+            Host::Pptm => PRESENTATION.as_bytes().to_vec(),
+        }
+    }
+
+    /// A workbook's one sheet: its path under `xl/`, its content type and
+    /// its bytes. Word and PowerPoint have none.
+    fn sheet(self) -> Option<(&'static str, &'static str, Vec<u8>)> {
+        match self {
+            Host::Xlsm => Some((
+                "worksheets/sheet1.xml",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml",
+                SHEET.as_bytes().to_vec(),
+            )),
+            Host::Xlsb => Some((
+                "worksheets/sheet1.bin",
+                "application/vnd.ms-excel.worksheet",
+                invented(32),
+            )),
+            Host::Docm | Host::Pptm => None,
+        }
     }
 }
 
@@ -1007,6 +1108,12 @@ const WORKBOOK: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?
 
 const SHEET: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr codeName="Sheet1"/><sheetData/></worksheet>"#;
+
+const DOCUMENT: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body/></w:document>"#;
+
+const PRESENTATION: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"/>"#;
 
 fn relationship(id: &str, kind: &str, target: &str) -> String {
     format!(r#"<Relationship Id="{id}" Type="{kind}" Target="{target}"/>"#)
@@ -1078,6 +1185,25 @@ pub fn projects() -> Vec<(&'static str, Project)> {
         ),
         ("no modules", Project::new()),
     ]
+}
+
+/// One package for each host the builder makes one for, each with a plain
+/// VBA project, by name: what the identity test reads beside
+/// [`packages`], which are all `.xlsm`.
+pub fn hosts() -> Vec<(&'static str, Package)> {
+    let plain = Project::new()
+        .module(Module::document("ThisWorkbook"))
+        .module(Module::procedural("Module1"))
+        .build();
+    [
+        ("xlsm", Host::Xlsm),
+        ("xlsb", Host::Xlsb),
+        ("docm", Host::Docm),
+        ("pptm", Host::Pptm),
+    ]
+    .into_iter()
+    .map(|(name, host)| (name, Package::new(plain.clone()).host(host)))
+    .collect()
 }
 
 /// One of each kind of package the builder makes, by name.

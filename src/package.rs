@@ -47,6 +47,9 @@ const V3_SIGNATURE: &str =
 /// part, so it is named by no path at all.
 const PACKAGE_ROOT: &str = "";
 
+/// Where a package gives the content type of each of its parts.
+const CONTENT_TYPES: &str = "[Content_Types].xml";
+
 /// A package's VBA project part.
 pub(crate) struct VbaProjectPart {
     /// Its name, as the container stores it.
@@ -59,17 +62,7 @@ pub(crate) struct VbaProjectPart {
 /// The package's VBA project, if it has one.
 pub(crate) fn vba_project(bytes: &[u8]) -> Result<Option<VbaProjectPart>> {
     let mut package = Package::over(bytes)?;
-    let root = package.relationships(PACKAGE_ROOT)?;
-    let Some(document) = OFFICE_DOCUMENT
-        .iter()
-        .find_map(|kind| root.part_of_kind(kind))
-    else {
-        return Err(Error::unreadable(
-            "a zip container but not a package: its root has no relationship to a main \
-             document; give vbasplice a package (.xlsm, .xlsb, .docm, .pptm) or a VBA \
-             project on its own",
-        ));
-    };
+    let document = package.main_document()?;
     let Some(part) = package.relationships(&document)?.part_of_kind(VBA_PROJECT) else {
         return Ok(None);
     };
@@ -86,6 +79,62 @@ pub(crate) fn vba_project(bytes: &[u8]) -> Result<Option<VbaProjectPart>> {
         bytes,
         signatures,
     }))
+}
+
+/// The content types of the main documents a write goes into: an `.xlsm`'s
+/// workbook and an `.xlsb`'s ([MS-OFFMACRO2]).
+const WRITTEN: [&str; 2] = [
+    "application/vnd.ms-excel.sheet.macroEnabled.main+xml",
+    "application/vnd.ms-excel.sheet.binary.macroEnabled.main",
+];
+
+/// Refuse a write into the package `bytes`, whose VBA project is the part
+/// `vba`, when its VBA project is signed, or when its main document is not a
+/// workbook of a kind a write has been proved on.
+///
+/// The host is told by the main document's content type, in
+/// `[Content_Types].xml`, because the library is handed bytes and has no file
+/// name to go by. A Word or PowerPoint package is refused only because no
+/// oracle has yet seen Word or PowerPoint load what a write leaves.
+pub(crate) fn check_writable(bytes: &[u8], vba: &str) -> Result<()> {
+    let mut package = Package::over(bytes)?;
+    let signatures: Vec<String> = package
+        .signature_parts(vba)?
+        .into_iter()
+        .flatten()
+        .collect();
+    if !signatures.is_empty() {
+        return Err(Error::refused(format!(
+            "the VBA project is signed, by {}, and a write would leave a signature that no \
+             longer matches the code; remove the signature in Office, or put to a copy \
+             that has none",
+            signatures.join(" and ")
+        )));
+    }
+    let document = package.main_document()?;
+    let content_type = package.content_type(&document)?;
+    if content_type.as_deref().is_some_and(|kind| {
+        WRITTEN
+            .iter()
+            .any(|written| kind.eq_ignore_ascii_case(written))
+    }) {
+        return Ok(());
+    }
+    let what = match content_type.as_deref() {
+        Some(kind) if kind.starts_with("application/vnd.ms-word.") => {
+            format!("a Word package, whose main document {document} is {kind}")
+        }
+        Some(kind) if kind.starts_with("application/vnd.ms-powerpoint.") => {
+            format!("a PowerPoint package, whose main document {document} is {kind}")
+        }
+        Some(kind) => format!("a package whose main document {document} is {kind}"),
+        None => format!("a package whose main document {document} has no content type"),
+    };
+    Err(Error::refused(format!(
+        "{what}: writes to it are not yet proved, because no Office has yet been seen to \
+         load what a write leaves there, so vbasplice writes only .xlsm and .xlsb \
+         packages and VBA projects on their own"
+    )))
 }
 
 /// The zip container.
@@ -132,20 +181,82 @@ impl<'a> Package<'a> {
         Ok(bytes)
     }
 
-    /// Which signature parts the VBA project part `part` reaches. A
-    /// relationship to a part the package does not hold reaches none.
+    /// The main document: the part the package root names as its content.
+    fn main_document(&mut self) -> Result<String> {
+        let root = self.relationships(PACKAGE_ROOT)?;
+        OFFICE_DOCUMENT
+            .iter()
+            .find_map(|kind| root.part_of_kind(kind))
+            .ok_or_else(|| {
+                Error::unreadable(
+                    "a zip container but not a package: its root has no relationship to a \
+                     main document; give vbasplice a package (.xlsm, .xlsb, .docm, .pptm) or \
+                     a VBA project on its own",
+                )
+            })
+    }
+
+    /// Which signatures over it the VBA project part `part` reaches.
     fn signatures(&mut self, part: &str) -> Result<Signatures> {
+        let [original, agile, v3] = self.signature_parts(part)?.map(|found| found.is_some());
+        Ok(Signatures {
+            original,
+            agile,
+            v3,
+        })
+    }
+
+    /// The signature parts the VBA project part `part` reaches, of the first
+    /// kind, the agile kind and the V3 kind, each by the name the container
+    /// stores it under. A relationship to a part the package does not hold
+    /// reaches none.
+    fn signature_parts(&mut self, part: &str) -> Result<[Option<String>; 3]> {
         let relationships = self.relationships(part)?;
-        let reaches = |kind| {
+        Ok([SIGNATURE, AGILE_SIGNATURE, V3_SIGNATURE].map(|kind| {
             relationships
                 .part_of_kind(kind)
-                .is_some_and(|signature| self.stored_name(&signature).is_some())
+                .and_then(|signature| self.stored_name(&signature))
+        }))
+    }
+
+    /// The content type of `part`, as `[Content_Types].xml` gives it: by an
+    /// override for the part, or else by a default for its extension, each
+    /// compared without regard to ASCII case, as the Open Packaging
+    /// Conventions compare them. `None` where it gives none.
+    fn content_type(&mut self, part: &str) -> Result<Option<String>> {
+        let Some(stored) = self.stored_name(CONTENT_TYPES) else {
+            return Ok(None);
         };
-        Ok(Signatures {
-            original: reaches(SIGNATURE),
-            agile: reaches(AGILE_SIGNATURE),
-            v3: reaches(V3_SIGNATURE),
-        })
+        let bytes = self.read(&stored)?;
+        let damaged = |why: &dyn std::fmt::Display| {
+            Error::unreadable(format!(
+                "{CONTENT_TYPES} {why}, so the package is damaged; {RESAVE}"
+            ))
+        };
+        let xml = std::str::from_utf8(&bytes).map_err(|_| damaged(&"is not UTF-8 text"))?;
+        let document = Document::parse(xml)
+            .map_err(|err| damaged(&format_args!("is not valid XML: {err}")))?;
+        let types: Vec<_> = document
+            .root_element()
+            .children()
+            .filter(|node| node.is_element())
+            .collect();
+        let name = format!("/{part}");
+        let extension = part.rsplit_once('.').map(|(_, extension)| extension);
+        let of = |tag: &str, key: &str, value: Option<&str>| {
+            types
+                .iter()
+                .filter(|node| node.tag_name().name() == tag)
+                .find(|node| {
+                    node.attribute(key)
+                        .zip(value)
+                        .is_some_and(|(found, value)| found.eq_ignore_ascii_case(value))
+                })
+                .and_then(|node| node.attribute("ContentType"))
+                .map(str::to_owned)
+        };
+        Ok(of("Override", "PartName", Some(&name))
+            .or_else(|| of("Default", "Extension", extension)))
     }
 
     /// The relationships of `owner`, [`PACKAGE_ROOT`] for the package root.

@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
 
 use cfb::CompoundFile;
-use support::fixture::{Module, Package, Project, projects};
+use support::fixture::{Module, Project, projects};
 use vbasplice::{Dropped, ErrorCode, Opened, VbaProject, open, replace};
 
 /// `_VBA_PROJECT` with no project cache: its header, version 0xFFFF.
@@ -325,17 +325,6 @@ fn a_dir_that_would_be_stored_as_a_raw_chunk_is_refused() {
     assert_eq!(err.code(), ErrorCode::Refused, "{err}");
     assert!(err.message().contains("dir"), "{err}");
     assert!(err.message().contains("#47"), "{err}");
-}
-
-#[test]
-fn a_package_is_refused_until_packages_are_written() {
-    let project = fixture("plain");
-    let package = Package::new(project.build()).build();
-
-    let err = refusal(&package, "Module1", &edited(&project, 2));
-
-    assert_eq!(err.code(), ErrorCode::Refused, "{err}");
-    assert!(err.message().contains("package"), "{err}");
 }
 
 #[test]

@@ -21,6 +21,11 @@
 //! raw chunk (#47), so a write that would hold one is refused. The
 //! compressor itself is not changed to avoid one.
 //!
+//! In a package, the VBA project part is written the same way, and is the
+//! only zip entry rewritten: every other is copied as stored
+//! ([`crate::rebuild`]). A signed package, and a package that is not a
+//! workbook, are refused first ([`crate::package::check_writable`]).
+//!
 //! The library works on bytes. The binary reads the file and the source, and
 //! puts the bytes that come back where they go.
 
@@ -30,6 +35,7 @@ use crate::error::{Error, Result};
 use crate::info::is_srp;
 use crate::modules::{Module, ModuleType, Modules};
 use crate::open::{Opened, open};
+use crate::{package, rebuild};
 
 /// `_VBA_PROJECT` with no project cache: its header, `Reserved1` 0x61CC and
 /// version 0xFFFF, then `Reserved2` and `Reserved3` ([MS-OVBA] 2.3.4.1).
@@ -68,9 +74,10 @@ pub struct Dropped {
     pub project_cache: bool,
 }
 
-/// Replace the source of the module named `name` in `bytes`, a VBA project
-/// given on its own, with `source`, taken as the bytes to store: in the
-/// project's code page, with its line endings as given.
+/// Replace the source of the module named `name` in `bytes`, an `.xlsm` or
+/// `.xlsb` package or a VBA project given on its own, with `source`, taken as
+/// the bytes to store: in the project's code page, with its line endings as
+/// given. What comes back is the same kind of file as went in.
 ///
 /// The module is matched as `get` matches it, by its Unicode name without
 /// regard to case. A source equal to the stored one, byte for byte, changes
@@ -79,22 +86,28 @@ pub struct Dropped {
 /// # Errors
 ///
 /// [`NotFound`](crate::ErrorCode::NotFound) for a module the project does not
-/// have. [`Refused`](crate::ErrorCode::Refused) for a package, which is not
-/// written yet; a form's module; a source with no `Attribute VB_Name` line,
+/// have, or a package with no VBA project. [`Refused`](crate::ErrorCode::Refused)
+/// for a package whose VBA project is signed; a Word or PowerPoint package, or
+/// any other that is not a workbook, which writes are not yet proved on; a
+/// form's module; a source with no `Attribute VB_Name` line,
 /// or one naming another module; and a source or `dir` the compressor would
 /// store with a raw chunk. Whatever stops the project opening for a reader
 /// stops it here too.
 pub fn replace(bytes: &[u8], name: &str, source: &[u8]) -> Result<Replaced> {
     let mut project = match open(bytes)? {
-        Opened::VbaProject(project) if project.part().is_none() => project,
-        _ => {
-            return Err(Error::refused(
-                "a package: only a VBA project given on its own is written so far, and \
-                 writing into a package (.xlsm, .xlsb) comes next; until then, give the \
-                 VBA project on its own",
+        Opened::VbaProject(project) => project,
+        Opened::NoVbaProject => {
+            return Err(Error::not_found(
+                "the package has no VBA project, so it has no module to write; give \
+                 vbasplice the copy that holds the VBA project, such as the .xlsm rather \
+                 than the .xlsx",
             ));
         }
     };
+    let part = project.part().map(str::to_owned);
+    if let Some(part) = &part {
+        package::check_writable(bytes, part)?;
+    }
     let modules = project.modules()?;
     let target = modules.find(name)?;
     let index = modules
@@ -166,8 +179,12 @@ pub fn replace(bytes: &[u8], name: &str, source: &[u8]) -> Result<Replaced> {
     for stream in srp {
         project.remove_stream(&format!("VBA/{stream}"))?;
     }
+    let written = project.into_bytes()?;
     Ok(Replaced {
-        bytes: Some(project.into_bytes()?),
+        bytes: Some(match part {
+            Some(part) => rebuild::rebuild(bytes, &part, &written)?,
+            None => written,
+        }),
         changed: true,
         module,
         dropped: Dropped {

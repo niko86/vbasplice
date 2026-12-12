@@ -419,6 +419,9 @@ fn no_fixture_the_builder_makes_carries_identity() {
     for (name, package) in support::fixture::packages() {
         assert_eq!(findings(&package.build()), [], "package {name:?}");
     }
+    for (name, package) in support::fixture::hosts() {
+        assert_eq!(findings(&package.build()), [], "package for {name:?}");
+    }
 }
 
 /// Every file under `dir`, at any depth.
