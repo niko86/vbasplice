@@ -80,6 +80,14 @@ _Avoid_: overwrite
 Removing the p-code from a VBA project so that every Office build compiles from source.
 _Avoid_: strip, clean
 
+**Replace**:
+Putting new source in one module, and dropping that module's p-code and the project cache. The other modules keep theirs. This is the write vbasplice makes.
+_Avoid_: purge, splice, overwrite
+
+**Project cache**:
+The compiled state a VBA project holds beyond its modules' p-code: the `_VBA_PROJECT` stream past its header, and the `__SRP_*` streams.
+_Avoid_: performance cache, SRP
+
 ### The contract
 
 **Answer**:
