@@ -1,5 +1,5 @@
 //! The variant writer for #29's survey: a package in, the same package with
-//! one function changed, out, in one of five shapes.
+//! one function changed, out, in one of seven shapes.
 //!
 //! The function is `Probe`, and every variant makes it return `"new"`. Which
 //! module holds it is found by reading: the one module whose source declares
@@ -22,6 +22,18 @@
 //!   digits that do not repeat added until the source is exactly 4096 bytes,
 //!   which the compressor cannot fit in a compressed chunk and so stores raw.
 //!   Exactly one full chunk, so that no NUL pads it.
+//!
+//! Two more, of #47, separate the suspects for why Excel for Mac would not
+//! load the raw chunk ([`Variant::SEPARATING`]). Each is the raw-chunk
+//! purge with one thing changed:
+//!
+//! - [`Variant::PurgeRawChunkOwnEndings`]: the padding ends its lines as the
+//!   module's source does, LF or CRLF, judged by its first line, so that a
+//!   source Excel for Mac saved with LF stays LF throughout.
+//! - [`Variant::PurgeCompressedChunk`]: the padding is CRLF lines, as the
+//!   raw chunk's, but of letters that repeat, so the same 4096 bytes are
+//!   stored as a compressed chunk. In a source saved with LF, CRLF is mixed
+//!   into LF exactly as in the raw chunk.
 //!
 //! The compound file is edited in place with `cfb`, and every stream the
 //! variant does not target is left as it was. The package is rewritten part
@@ -62,6 +74,8 @@ pub enum Variant {
     Purge,
     PurgeSeveralChunks,
     PurgeRawChunk,
+    PurgeRawChunkOwnEndings,
+    PurgeCompressedChunk,
 }
 
 impl Variant {
@@ -73,7 +87,15 @@ impl Variant {
         Variant::PurgeRawChunk,
     ];
 
-    /// The variant as #29 names it.
+    /// The two of #47, each the raw-chunk purge with one thing changed: its
+    /// line endings, or its chunk compressed. Apart from [`Variant::ALL`],
+    /// which stays #29's five.
+    pub const SEPARATING: [Variant; 2] = [
+        Variant::PurgeRawChunkOwnEndings,
+        Variant::PurgeCompressedChunk,
+    ];
+
+    /// The variant as #29 names it, or as #47 names its two.
     pub fn name(self) -> &'static str {
         match self {
             Variant::Stomp => "stomp",
@@ -81,6 +103,8 @@ impl Variant {
             Variant::Purge => "purge",
             Variant::PurgeSeveralChunks => "purge, several chunks",
             Variant::PurgeRawChunk => "purge, raw chunk",
+            Variant::PurgeRawChunkOwnEndings => "purge, raw chunk, own line endings",
+            Variant::PurgeCompressedChunk => "purge, compressed chunk, CRLF padding",
         }
     }
 
@@ -233,16 +257,19 @@ fn rewritten(source: &[u8]) -> Result<Vec<u8>, Refusal> {
 }
 
 /// The new source as `variant` needs it: comment lines added past one chunk,
-/// or to exactly one chunk of bytes the compressor stores raw.
+/// or to exactly one chunk of bytes, which the compressor stores raw, or for
+/// [`Variant::PurgeCompressedChunk`] compressed. A chunk the compressor would
+/// not store as the variant intends is refused, not written.
 fn pad(mut source: Vec<u8>, variant: Variant) -> Result<Vec<u8>, Refusal> {
-    if !matches!(
-        variant,
-        Variant::PurgeSeveralChunks | Variant::PurgeRawChunk
-    ) {
-        return Ok(source);
-    }
-    if !source.ends_with(b"\r\n") {
-        source.extend(b"\r\n");
+    let ending: &[u8] = match variant {
+        Variant::PurgeSeveralChunks | Variant::PurgeRawChunk | Variant::PurgeCompressedChunk => {
+            b"\r\n"
+        }
+        Variant::PurgeRawChunkOwnEndings => line_ending(&source),
+        Variant::Stomp | Variant::VersionOnly | Variant::Purge => return Ok(source),
+    };
+    if !source.ends_with(ending) {
+        source.extend(ending);
     }
     if variant == Variant::PurgeSeveralChunks {
         for line in 1.. {
@@ -261,10 +288,12 @@ fn pad(mut source: Vec<u8>, variant: Variant) -> Result<Vec<u8>, Refusal> {
         ));
     }
     // Letters and digits from a fixed xorshift, so that three bytes in a row
-    // seldom repeat and the chunk does not compress. Each line is `'`, the
-    // filler and CRLF, at most 100 bytes, and never leaves fewer than three
-    // bytes for the last.
+    // seldom repeat and the chunk does not compress; or, for the compressed
+    // chunk, the same letters and digits in turn, which repeat. Each line is
+    // `'`, the filler and its ending, at most 100 bytes, and never leaves
+    // fewer than three bytes for the last.
     const FILLER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    let raw = variant != Variant::PurgeCompressedChunk;
     let mut state: u32 = 0x2545_F491;
     while source.len() < CHUNK {
         let line = match CHUNK - source.len() {
@@ -273,15 +302,32 @@ fn pad(mut source: Vec<u8>, variant: Variant) -> Result<Vec<u8>, Refusal> {
             _ => 100,
         };
         source.push(b'\'');
-        for _ in 3..line {
+        for _ in 1 + ending.len()..line {
             state ^= state << 13;
             state ^= state >> 17;
             state ^= state << 5;
-            source.push(FILLER[state as usize % FILLER.len()]);
+            let at = if raw { state as usize } else { source.len() };
+            source.push(FILLER[at % FILLER.len()]);
         }
-        source.extend(b"\r\n");
+        source.extend(ending);
+    }
+    // The chunk header's flag is bit 15: 0 for a raw chunk.
+    if (compress(&source)[2] & 0x80 == 0) != raw {
+        return Err(unsuitable(format!(
+            "the padded source would not be stored as a {} chunk",
+            if raw { "raw" } else { "compressed" }
+        )));
     }
     Ok(source)
+}
+
+/// The line ending `source` uses, judged by its first line: LF where that
+/// ends in a bare LF, as Excel for Mac saves a module, and otherwise CRLF.
+fn line_ending(source: &[u8]) -> &'static [u8] {
+    match source.iter().position(|&b| b == b'\n') {
+        Some(at) if at == 0 || source[at - 1] != b'\r' => b"\n",
+        _ => b"\r\n",
+    }
 }
 
 /// Where each `MODULEOFFSET`'s value sits in `dir`, decompressed, and what it
