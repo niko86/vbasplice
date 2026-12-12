@@ -8,7 +8,8 @@
 //! opened VBA project, or to a package's having none; [`modules`], which
 //! lists an opened project's modules and reads their sources; [`info`],
 //! which reports on an opened project as a whole; and [`fingerprint`], which
-//! hashes its modules and the project under scheme fp1 or fp2.
+//! hashes its modules and the project under scheme fp1 or fp2. [`replace()`]
+//! is the one write: new source in one module of a VBA project.
 //!
 //! A verb comes back with an [`Answer`], one result in two shapes, or an
 //! [`Error`], whose stable code maps to a frozen exit code. [`render()`] turns
@@ -35,9 +36,11 @@ pub mod modules;
 pub mod open;
 mod package;
 pub mod render;
+pub mod replace;
 
 pub use answer::Answer;
 pub use envelope::{JsonStyle, SCHEMA_VERSION};
 pub use error::{EXIT_SUCCESS, Error, ErrorCode, Result};
 pub use open::{Opened, VbaProject, open};
 pub use render::{OutputMode, Rendered, TextStyle, render};
+pub use replace::{Dropped, Replaced, replace};

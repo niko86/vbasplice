@@ -125,7 +125,7 @@ impl VbaProject {
 
 /// Whether a stream in `VBA` is one of the `__SRP_*` caches ([MS-OVBA]
 /// 2.2.6). Names are compared without regard to case, as [MS-CFB] does.
-fn is_srp(name: &str) -> bool {
+pub(crate) fn is_srp(name: &str) -> bool {
     name.get(..SRP.len())
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case(SRP))
 }
