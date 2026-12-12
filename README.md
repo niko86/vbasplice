@@ -59,6 +59,12 @@ Another suite asks a real Excel, through [`excel-oracle`](https://github.com/nik
 VBASPLICE_PROBE=/path/to/probe VBASPLICE_OPENED_BY=mac-16.115.3 EXCEL_ORACLE=require cargo test --test survey -- --ignored --nocapture --test-threads=1
 ```
 
+On Windows, `scripts/windows-proof.ps1` walks the person at the machine, stage by stage, through `excel-oracle`'s proof of `ran` (#46) and then this survey (#37). It keeps every package and log outside every repository, and posts nothing. From a checkout, in PowerShell:
+
+```
+powershell -ExecutionPolicy Bypass -File scripts\windows-proof.ps1
+```
+
 ## Licence
 
 MIT. See `LICENSE`.
