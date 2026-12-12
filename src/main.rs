@@ -74,19 +74,15 @@ fn put(
     raw: bool,
     out: Option<&Path>,
 ) -> vbasplice::Result<Answer> {
-    if !raw {
-        return Err(Error::usage(
-            "put reads its source as UTF-8 unless --raw is given, and that is not built \
-             yet; give --raw to store the source's bytes as they are, in the project's \
-             code page",
-        ));
-    }
     let input = read(file)?;
     let source = match source == Path::new("-") {
         true => stdin()?,
         false => read(source)?,
     };
-    let replaced = vbasplice::replace(&input, module, &source)?;
+    let replaced = match raw {
+        true => vbasplice::replace(&input, module, &source)?,
+        false => vbasplice::replace_text(&input, module, vbasplice::text::from_utf8(&source)?)?,
+    };
     let written_to = match (&replaced.bytes, out) {
         (Some(bytes), _) => {
             let destination = out.unwrap_or(file);
