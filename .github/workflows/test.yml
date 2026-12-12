@@ -1,7 +1,7 @@
 # The only workflow that runs on a push or a pull request. One job on one
 # platform, with the cargo cache and with superseded runs cancelled: this
-# repository is private for now, so its minutes are metered, and one job is
-# also all the suite needs. Release builds, when there are any, are started by
+# repository is public, so its minutes are free, and one job is kept because it
+# is all the suite needs. Release builds, when there are any, are started by
 # hand; nothing here runs on a schedule.
 #
 # One job, two toolchains: the suite runs on stable, and the declared
