@@ -52,6 +52,52 @@ fn a_raw_last_chunk_gives_back_its_zero_padding() {
     assert_eq!(decompress(&container).unwrap(), expected);
 }
 
+/// A raw chunk's header with `size_field` in its CompressedChunkSize: the
+/// field (the chunk's size less three) in bits 0 to 11, the signature 0b011
+/// in bits 12 to 14, and the flag 0 in bit 15.
+fn raw_header(size_field: u16) -> [u8; 2] {
+    let (signature, flag) = (0b011_u16, 0_u16);
+    ((size_field & 0x0FFF) | (signature << 12) | (flag << 15)).to_le_bytes()
+}
+
+/// [MS-OVBA] 2.4.1.1.5 says a raw chunk's size MUST be 4095, but the
+/// pseudocode of 2.4.1.3.2 never reads it, and nor does the reader.
+#[test]
+fn a_raw_chunk_is_its_4096_bytes_whatever_its_size_field_says() {
+    assert_eq!(raw_header(4095), RAW_HEADER);
+    assert_eq!(raw_header(0), [0x00, 0x30]);
+    assert_eq!(raw_header(528), [0x10, 0x32]);
+
+    let raw = some_bytes(4096);
+    for size_field in [4095, 0, 528] {
+        let mut container = vec![0x01];
+        container.extend(raw_header(size_field));
+        container.extend(&raw);
+        assert_eq!(decompress(&container).unwrap(), raw, "size {size_field}");
+    }
+}
+
+#[test]
+fn the_chunk_after_a_raw_chunk_starts_4096_bytes_on_whatever_its_size_field_says() {
+    let raw = some_bytes(4096);
+    for size_field in [0, 528] {
+        let mut container = vec![0x01];
+        container.extend(raw_header(size_field));
+        container.extend(&raw);
+        // The compressed chunk that follows the raw one further up: "bc",
+        // then a copy of offset 2, length 3.
+        container.extend([0x04, 0xB0, 0b0000_0100, b'b', b'c', 0x00, 0x10]);
+
+        let mut expected = raw.clone();
+        expected.extend(b"bcbcb");
+        assert_eq!(
+            decompress(&container).unwrap(),
+            expected,
+            "size {size_field}"
+        );
+    }
+}
+
 #[test]
 fn a_corrupt_container_is_unreadable_and_never_a_panic() {
     let truncated_raw_chunk = [0x01, 0xFF, 0x3F, b'a', b'b'];

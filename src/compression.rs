@@ -13,7 +13,11 @@
 //! decompression: a caller that knows the true length trims to it.
 //!
 //! [`decompress`] follows the spec's pseudocode, including its tolerance of a
-//! last chunk that the container cuts short. It refuses, as
+//! last chunk that the container cuts short. It does not check a raw chunk's
+//! CompressedChunkSize, which 2.4.1.1.5 says MUST be 4095, because the
+//! pseudocode of 2.4.1.3.2 takes a chunk as raw on its flag alone and never
+//! reads the size: a raw chunk is 4096 bytes of data whatever its size says,
+//! and the next chunk starts after them. It refuses, as
 //! [`ErrorCode::Unreadable`](crate::ErrorCode::Unreadable), wherever going on
 //! would mean reading past the container, copying from outside the chunk,
 //! or growing a chunk past 4096 bytes, and a chunk whose signature is not
