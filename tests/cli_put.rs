@@ -238,7 +238,10 @@ fn a_put_that_fails_writes_nothing() {
         4
     );
     assert_eq!(fails("package", &package, "Module1", NEW, true), 4);
-    assert_eq!(fails("utf-8", &project(), "Module1", NEW, false), 2);
+    assert_eq!(
+        fails("not-utf-8", &project(), "Module1", b"' caf\xE9\r\n", false),
+        4
+    );
 }
 
 /// Run a `put` of `new` to `module` of `input`, with `--out` and `--json`,
@@ -260,18 +263,6 @@ fn fails(name: &str, input: &[u8], module: &str, new: &[u8], raw: bool) -> i32 {
     assert!(!elsewhere.exists(), "{name}");
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "{name}");
     exit_code(&out)
-}
-
-#[test]
-fn without_raw_put_says_utf_8_is_not_built_yet() {
-    let dir = dir("no-raw");
-    let (file, source) = files(&dir, &project(), NEW);
-
-    let out = run(&["put", &file, "Module1", &source]);
-
-    assert_eq!(exit_code(&out), 2);
-    assert!(stderr(&out).contains("UTF-8"), "{}", stderr(&out));
-    assert!(stderr(&out).contains("--raw"), "{}", stderr(&out));
 }
 
 #[test]

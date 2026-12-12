@@ -123,6 +123,12 @@ impl Modules {
         self.assumed
     }
 
+    /// The encoding the project's names and sources are in: the one its
+    /// code page names, or the one chosen where it records 0.
+    pub(crate) fn encoding(&self) -> &'static Encoding {
+        self.encoding
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &Module> {
         self.modules.iter()
     }

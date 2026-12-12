@@ -30,6 +30,7 @@ use crate::error::{Error, Result};
 use crate::info::is_srp;
 use crate::modules::{Module, ModuleType, Modules};
 use crate::open::{Opened, open};
+use crate::text::encode;
 
 /// `_VBA_PROJECT` with no project cache: its header, `Reserved1` 0x61CC and
 /// version 0xFFFF, then `Reserved2` and `Reserved3` ([MS-OVBA] 2.3.4.1).
@@ -85,6 +86,35 @@ pub struct Dropped {
 /// store with a raw chunk. Whatever stops the project opening for a reader
 /// stops it here too.
 pub fn replace(bytes: &[u8], name: &str, source: &[u8]) -> Result<Replaced> {
+    splice(bytes, name, New::Bytes(source))
+}
+
+/// Replace the source of the module named `name` in `bytes`, as
+/// [`replace`] does, with `source` given as text: encoded into the project's
+/// code page with the tables `get` decodes with, so that what `get` printed,
+/// edited, is put back. Its line endings are stored as given.
+///
+/// # Errors
+///
+/// Those of [`replace`], and [`Refused`](crate::ErrorCode::Refused) for a
+/// character the code page cannot hold, and for any character beyond ASCII
+/// in a project that records code page 0 ([`text`](crate::text)).
+pub fn replace_text(bytes: &[u8], name: &str, source: &str) -> Result<Replaced> {
+    splice(bytes, name, New::Text(source))
+}
+
+/// A new source, as the caller gave it.
+enum New<'a> {
+    /// Bytes to store as they are, in the project's code page.
+    Bytes(&'a [u8]),
+    /// Text, to encode into the project's code page.
+    Text(&'a str),
+}
+
+/// What [`replace`] and [`replace_text`] share: the project is opened once,
+/// and a source given as text is encoded once the code page is known, before
+/// the guards and the comparison that read the bytes to be stored.
+fn splice(bytes: &[u8], name: &str, new: New) -> Result<Replaced> {
     let mut project = match open(bytes)? {
         Opened::VbaProject(project) if project.part().is_none() => project,
         _ => {
@@ -109,6 +139,14 @@ pub fn replace(bytes: &[u8], name: &str, source: &[u8]) -> Result<Replaced> {
             target.display_name()
         )));
     }
+    let encoded;
+    let source = match new {
+        New::Bytes(source) => source,
+        New::Text(text) => {
+            encoded = encode(text, modules.encoding(), modules.assumed_code_page())?;
+            &encoded
+        }
+    };
     check_vb_name(source, target, &modules)?;
 
     let module = target.display_name().to_owned();
