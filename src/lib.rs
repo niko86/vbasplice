@@ -39,10 +39,11 @@ mod package;
 mod rebuild;
 pub mod render;
 pub mod replace;
+pub mod text;
 
 pub use answer::Answer;
 pub use envelope::{JsonStyle, SCHEMA_VERSION};
 pub use error::{EXIT_SUCCESS, Error, ErrorCode, Result};
 pub use open::{Opened, VbaProject, open};
 pub use render::{OutputMode, Rendered, TextStyle, render};
-pub use replace::{Dropped, Replaced, replace};
+pub use replace::{Dropped, Replaced, replace, replace_text};
