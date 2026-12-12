@@ -95,7 +95,8 @@ pub enum Command {
     /// and so are .docm and .pptm, which writes are not yet proved on. A bare
     /// VBA project's signature cannot be checked, because signatures live in
     /// the package beside it, so check that the package it came from is not
-    /// signed. Writes are not yet proved by Excel.
+    /// signed. The write is proved on Excel for Mac 16.115.3; Windows is not
+    /// yet checked. Only .xlsm, .xlsb and bare VBA projects are written.
     #[command(
         after_help = "Examples:\n  vbasplice put Book1.xlsm Module1 Module1.bas\n  \
                             vbasplice put Book1.xlsm Module1 Module1.bas --raw"

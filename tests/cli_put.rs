@@ -278,11 +278,17 @@ fn a_source_there_is_not_exits_3() {
 }
 
 #[test]
-fn put_help_says_what_is_not_checked_and_not_proved() {
+fn put_help_says_what_is_not_checked_and_where_it_is_proved() {
     let out = run(&["put", "--help"]);
 
     assert_eq!(exit_code(&out), 0);
     let help = stdout(&out);
     assert!(help.contains("signature cannot be checked"), "{help}");
-    assert!(help.contains("not yet proved by Excel"), "{help}");
+    for said in [
+        "proved on Excel for Mac 16.115.3",
+        "Windows is not yet checked",
+        "Only .xlsm, .xlsb and bare VBA projects are written",
+    ] {
+        assert!(help.contains(said), "{said:?} in {help}");
+    }
 }
