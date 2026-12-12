@@ -112,6 +112,57 @@ fn put_reads_the_source_from_stdin_given_a_dash() {
     assert_eq!(source_of(&std::fs::read(&file).unwrap(), "Module1"), NEW);
 }
 
+/// A write in place keeps the file's permissions: a VBA project can name
+/// people and machines, so a file its owner made private stays private.
+#[cfg(unix)]
+#[test]
+fn put_in_place_keeps_the_files_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = dir("permissions");
+    let (file, source) = files(&dir, &project(), NEW);
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    let out = run(&["put", &file, "Module1", &source, "--raw"]);
+
+    assert_eq!(exit_code(&out), 0, "{}", stderr(&out));
+    assert_eq!(source_of(&std::fs::read(&file).unwrap(), "Module1"), NEW);
+    let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "{mode:o}");
+}
+
+/// `--out` over a file already there keeps that file's permissions, as a
+/// write in place keeps the input's.
+#[cfg(unix)]
+#[test]
+fn put_out_over_an_existing_file_keeps_its_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = dir("out-permissions");
+    let (file, source) = files(&dir, &project(), NEW);
+    let elsewhere = dir.join("written.bin");
+    std::fs::write(&elsewhere, b"an older copy").unwrap();
+    std::fs::set_permissions(&elsewhere, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    let out = run(&[
+        "put",
+        &file,
+        "Module1",
+        &source,
+        "--raw",
+        "--out",
+        elsewhere.to_str().unwrap(),
+    ]);
+
+    assert_eq!(exit_code(&out), 0, "{}", stderr(&out));
+    assert_eq!(
+        source_of(&std::fs::read(&elsewhere).unwrap(), "Module1"),
+        NEW
+    );
+    let mode = std::fs::metadata(&elsewhere).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "{mode:o}");
+}
+
 /// A write of the source already stored leaves the file alone, its
 /// modification time included, and answers that nothing was written.
 #[test]

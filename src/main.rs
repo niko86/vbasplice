@@ -178,7 +178,7 @@ fn write(rendered: Rendered) -> ExitCode {
 /// the disk.
 mod atomic {
     use std::fs::{self, File};
-    use std::io::Write;
+    use std::io::{ErrorKind, Write};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -235,11 +235,35 @@ mod atomic {
 
     /// Put `bytes` at `destination`, replacing whatever was there.
     ///
+    /// A file already at `destination` keeps its permissions: the temporary
+    /// file takes them before a byte is written to it, so the rename
+    /// publishes the new bytes under the old mode, and nothing is ever
+    /// readable by more users than the file was. That holds for FILE written
+    /// in place and for `--out` over a file already there. `--out` to a new
+    /// path gets the permissions a new file gets. The owner and group are
+    /// whoever runs the write, as for any file it creates.
+    ///
+    /// xlsplice's `atomic.rs`, at 74e56a2, does not keep them: this is where
+    /// the two part.
+    ///
     /// A failure anywhere leaves the destination as it was and takes the
     /// temporary file with it.
     pub fn replace(destination: &Path, bytes: &[u8]) -> Result<()> {
+        let permissions = match fs::metadata(destination) {
+            Ok(metadata) => Some(metadata.permissions()),
+            Err(err) if err.kind() == ErrorKind::NotFound => None,
+            Err(err) => {
+                return Err(Error::internal(format!(
+                    "cannot read the permissions of {}: {err}. Nothing was written.",
+                    destination.display()
+                )));
+            }
+        };
         let temporary = Temporary::beside(destination);
         let written = File::create(&temporary.path).and_then(|mut file| {
+            if let Some(permissions) = permissions {
+                file.set_permissions(permissions)?;
+            }
             file.write_all(bytes)?;
             // Flushed before the rename, so that the file the rename
             // publishes is the whole of it.
