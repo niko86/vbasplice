@@ -9,7 +9,7 @@
 //! breaks [MS-CFB] is reported, not repaired.
 
 use std::fmt;
-use std::io::{Cursor, ErrorKind, Read};
+use std::io::{Cursor, ErrorKind, Read, Write};
 
 use cfb::CompoundFile;
 
@@ -127,6 +127,43 @@ impl VbaProject {
     /// Whether the project holds a stream at `path`, from its root.
     pub(crate) fn has_stream(&self, path: &str) -> bool {
         self.file.is_stream(path)
+    }
+
+    /// Make the stream at `path`, from the project's root, hold `bytes`.
+    ///
+    /// The compound file is edited in place, as ADR-0003 decides: `cfb`
+    /// moves this stream's sectors, between the mini stream and full sectors
+    /// as its new length needs, and leaves every other stream where it was.
+    pub(crate) fn write_stream(&mut self, path: &str, bytes: &[u8]) -> Result<()> {
+        self.file
+            .create_stream(path)
+            .and_then(|mut stream| {
+                stream.write_all(bytes)?;
+                stream.flush()
+            })
+            .map_err(|err| {
+                Error::internal(format!(
+                    "the VBA project's stream {path} cannot be written: {err}"
+                ))
+            })
+    }
+
+    /// Take the stream at `path`, from the project's root, out of the
+    /// project, in place. Its sectors are freed and keep their bytes.
+    pub(crate) fn remove_stream(&mut self, path: &str) -> Result<()> {
+        self.file.remove_stream(path).map_err(|err| {
+            Error::internal(format!(
+                "the VBA project's stream {path} cannot be removed: {err}"
+            ))
+        })
+    }
+
+    /// The bytes of the compound file, as written so far.
+    pub(crate) fn into_bytes(mut self) -> Result<Vec<u8>> {
+        self.file
+            .flush()
+            .map_err(|err| Error::internal(format!("the VBA project cannot be written: {err}")))?;
+        Ok(self.file.into_inner().into_inner())
     }
 }
 

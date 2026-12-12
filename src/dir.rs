@@ -118,15 +118,19 @@ pub(crate) struct DirModule {
     pub stream_name_unicode: Vec<u8>,
     /// `MODULEOFFSET`.
     pub offset: u32,
+    /// Where `MODULEOFFSET`'s 4 bytes of data sit in `dir`, decompressed:
+    /// what a replace sets to 0.
+    pub offset_at: usize,
     /// Whether `MODULETYPE` says procedural rather than document, class or
     /// designer.
     pub procedural: bool,
 }
 
-/// One record: its `Id` and its data.
+/// One record: its `Id`, its data, and where its data starts.
 struct Record<'a> {
     id: u16,
     data: &'a [u8],
+    at: usize,
 }
 
 /// The records of `dir`, read one at a time.
@@ -156,26 +160,34 @@ impl<'a> Records<'a> {
             ))
         })?;
         self.at = start + 6 + size;
-        Ok(Record { id, data })
+        Ok(Record {
+            id,
+            data,
+            at: start + 6,
+        })
     }
 }
 
 impl VbaProject {
     /// What the project's `dir` stream says.
     pub(crate) fn dir(&mut self) -> Result<Dir> {
-        let dir = decompress(&self.required("VBA/dir")?).map_err(|err| {
+        parse(&self.decompressed_dir()?)
+    }
+
+    /// The project's `dir` stream, decompressed.
+    pub(crate) fn decompressed_dir(&mut self) -> Result<Vec<u8>> {
+        decompress(&self.required("VBA/dir")?).map_err(|err| {
             Error::unreadable(format!(
                 "the VBA project's dir stream cannot be read: {}, so the project is \
                  damaged; {RESAVE}",
                 err.message()
             ))
-        })?;
-        parse(&dir)
+        })
     }
 }
 
 /// Read `dir`, decompressed.
-fn parse(bytes: &[u8]) -> Result<Dir> {
+pub(crate) fn parse(bytes: &[u8]) -> Result<Dir> {
     let mut records = Records { bytes, at: 0 };
     let mut code_page = None;
     let mut lcid = None;
@@ -326,7 +338,7 @@ fn module(records: &mut Records<'_>) -> Result<DirModule> {
             MODULE_NAME_UNICODE => name_unicode = Some(record.data.to_vec()),
             STREAM_NAME => stream_name = Some(record.data.to_vec()),
             STREAM_NAME_UNICODE => stream_name_unicode = Some(record.data.to_vec()),
-            OFFSET => offset = Some(u32_of(&record)?),
+            OFFSET => offset = Some((u32_of(&record)?, record.at)),
             PROCEDURAL => procedural = Some(true),
             NOT_PROCEDURAL => procedural = Some(false),
             MODULE_TERMINATOR => break,
@@ -342,11 +354,13 @@ fn module(records: &mut Records<'_>) -> Result<DirModule> {
             String::from_utf8_lossy(&name)
         ))
     };
+    let (offset, offset_at) = offset.ok_or_else(|| missing("MODULEOFFSET"))?;
     Ok(DirModule {
         stream_name: stream_name.ok_or_else(|| missing("MODULESTREAMNAME"))?,
         stream_name_unicode: stream_name_unicode
             .ok_or_else(|| missing("Unicode MODULESTREAMNAME"))?,
-        offset: offset.ok_or_else(|| missing("MODULEOFFSET"))?,
+        offset,
+        offset_at,
         procedural: procedural.ok_or_else(|| missing("MODULETYPE"))?,
         name_unicode,
         name,

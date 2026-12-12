@@ -182,10 +182,6 @@ fn unpack_copy_token(token: u16, difference: usize) -> (usize, usize) {
 
 /// Compress `data` into a CompressedContainer, by the spec's pseudocode
 /// ([MS-OVBA] 2.4.1.3.6).
-#[cfg_attr(
-    not(any(test, feature = "fixtures")),
-    expect(dead_code, reason = "the write path will call it")
-)]
 pub(crate) fn compress(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(1 + data.len() + data.len() / 8 + 2);
     out.push(SIGNATURE);
