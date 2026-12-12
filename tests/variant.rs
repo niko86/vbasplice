@@ -594,3 +594,180 @@ fn the_variants_of_47_refuse_what_the_purge_refuses() {
     }
     assert!(refused > 0);
 }
+
+/// `data` as a CompressedContainer of literals alone, every flag byte 0: as
+/// [MS-OVBA] 2.4.1 allows, and not what the codec's compressor writes for
+/// text that repeats. Each chunk must stay short enough to fit compressed.
+fn literals_only(data: &[u8]) -> Vec<u8> {
+    let mut container = vec![0x01];
+    for chunk in data.chunks(CHUNK) {
+        let body: Vec<u8> = chunk
+            .chunks(8)
+            .flat_map(|g| [&[0][..], g].concat())
+            .collect();
+        let header = 0xB000 | u16::try_from(body.len() - 1).unwrap();
+        container.extend(header.to_le_bytes());
+        container.extend(body);
+    }
+    container
+}
+
+/// Every package #53's variant is written for, by name: each fixture project
+/// the purge writes, and `plain` with `Class1`'s source stored as literals
+/// alone, so that a source recompressed rather than copied would show.
+fn every_module_originals() -> Vec<(&'static str, Vec<u8>)> {
+    let (_, plain) = projects().into_iter().find(|(n, _)| *n == "plain").unwrap();
+    let mut file = CompoundFile::open_strict(Cursor::new(plain.build())).unwrap();
+    let mut old = Vec::new();
+    let mut class = file.open_stream("/VBA/Class1").unwrap();
+    class.read_to_end(&mut old).unwrap();
+    drop(class);
+    let source = decompress(&old[P_CODE..]).unwrap();
+    assert_ne!(literals_only(&source), compress(&source));
+    let stored = [&old[..P_CODE], &literals_only(&source)].concat();
+    std::io::Write::write_all(&mut file.create_stream("/VBA/Class1").unwrap(), &stored).unwrap();
+    let hand_stored = file.into_inner().into_inner();
+    projects()
+        .into_iter()
+        .map(|(name, project)| (name, Package::new(project.build()).build()))
+        .chain([(
+            "Class1 stored as literals",
+            Package::new(hand_stored).build(),
+        )])
+        .filter(|(_, package)| write(package, Variant::Purge).is_ok())
+        .collect()
+}
+
+/// Where each `MODULEOFFSET`'s 4-byte value sits in `dir`, decompressed.
+fn offset_values(dir: &[u8]) -> Vec<usize> {
+    (6..dir.len().saturating_sub(3))
+        .filter(|&v| dir[v - 6..v] == [0x31, 0x00, 0x04, 0x00, 0x00, 0x00])
+        .collect()
+}
+
+#[test]
+fn purge_every_module_leaves_every_module_its_source_alone_and_every_offset_0() {
+    let originals = every_module_originals();
+    let mut others_with_p_code = 0;
+    for (project, original) in originals {
+        let label = format!("purge, every module of {project:?}");
+        let case = written(project, &original, Variant::PurgeEveryModule);
+        let (before, after) = (streams(&original), streams(&case.package));
+        assert_eq!(stream(&after, "/VBA/_VBA_PROJECT"), PURGED, "{label}");
+        assert!(!after.iter().any(|(p, _)| is_srp(p)), "{label}");
+
+        // `dir` changes in its MODULEOFFSETs' values alone, every one now 0.
+        let old_dir = decompress(stream(&before, "/VBA/dir")).unwrap();
+        let new_dir = decompress(stream(&after, "/VBA/dir")).unwrap();
+        let values = offset_values(&old_dir);
+        let mut expected = old_dir.clone();
+        for &v in &values {
+            expected[v..v + 4].copy_from_slice(&[0; 4]);
+        }
+        assert_eq!(new_dir, expected, "{label}");
+
+        let (mut old_project, mut new_project) =
+            (vba_project(&original), vba_project(&case.package));
+        let (old_modules, modules) = (
+            old_project.modules().unwrap(),
+            new_project.modules().unwrap(),
+        );
+        assert_eq!(values.len(), modules.iter().count(), "{label}");
+        let mut module_streams = Vec::new();
+        for ((was, module), &v) in old_modules.iter().zip(modules.iter()).zip(&values) {
+            let path = format!("/VBA/{}", module.stream_name());
+            let (old, new) = (stream(&before, &path), stream(&after, &path));
+            let offset = u32::from_le_bytes(old_dir[v..v + 4].try_into().unwrap()) as usize;
+            assert!(!module.has_p_code(), "{label}: {path}");
+            let source = new_project.source(module).unwrap();
+            if module.stream_name() == case.stream {
+                assert_eq!(source, case.source, "{label}");
+                assert_eq!(source, with_new_literal(&old_project.source(was).unwrap()));
+                assert_eq!(new, compress(&case.source), "{label}: {path}");
+            } else {
+                others_with_p_code += usize::from(offset > 0);
+                assert_eq!(new, &old[offset..], "{label}: {path}, sliced as it was");
+                assert_eq!(source, old_project.source(was).unwrap(), "{label}: {path}");
+            }
+            module_streams.push(path);
+        }
+
+        // Nothing else changes: no stream is new, and every part but the VBA
+        // project's is the bytes it was.
+        let targeted = |path: &str| {
+            module_streams.iter().any(|m| m == path)
+                || ["/VBA/_VBA_PROJECT", "/VBA/dir"].contains(&path)
+                || is_srp(path)
+        };
+        for (path, bytes) in &before {
+            if !targeted(path) {
+                assert_eq!(stream(&after, path), bytes.as_slice(), "{label}: {path}");
+            }
+        }
+        assert!(
+            after
+                .iter()
+                .all(|(p, _)| before.iter().any(|(q, _)| q == p))
+        );
+        let part = vba_project(&original).part().unwrap().to_owned();
+        for ((name, old), (_, new)) in parts(&original).iter().zip(parts(&case.package)) {
+            assert!(*name == part || *old == new, "{label}: {name}");
+        }
+    }
+    assert!(
+        others_with_p_code >= 2,
+        "other modules with p-code are purged"
+    );
+}
+
+#[test]
+fn purge_every_module_refuses_a_new_source_it_would_store_as_a_raw_chunk() {
+    // Probe, then a comment of letters and digits that seldom repeat, enough
+    // to fill the first chunk, which the compressor then stores raw.
+    let mut state: u32 = 0x2545_F491;
+    let filler: String = (0..CHUNK)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"[state as usize % 62]
+                as char
+        })
+        .collect();
+    let source = format!(
+        "Attribute VB_Name = \"Module1\"\r\nPublic Function Probe() As String\r\n    \
+         Probe = \"old\"\r\nEnd Function\r\n' {filler}\r\n"
+    );
+    let project = Project::new()
+        .module(Module::document("ThisWorkbook"))
+        .module(Module::procedural("Module1").source(&source));
+    let original = Package::new(project.build()).build();
+    let purge = written("raw", &original, Variant::Purge);
+    let container = stream(&streams(&purge.package), "/VBA/Module1").to_vec();
+    assert_eq!(
+        chunk_headers(&container)[0] & 0x8000,
+        0,
+        "the purge stores it raw"
+    );
+    assert!(matches!(
+        write(&original, Variant::PurgeEveryModule),
+        Err(Refusal::Unsuitable(_))
+    ));
+}
+
+#[test]
+fn purge_every_module_refuses_what_the_purge_refuses() {
+    let mut originals: Vec<Vec<u8>> = packages().into_iter().map(|(_, p)| p.build()).collect();
+    originals.extend(
+        projects()
+            .into_iter()
+            .map(|(_, project)| Package::new(project.build()).build()),
+    );
+    let mut refused = 0;
+    for original in originals {
+        let purge = write(&original, Variant::Purge).err();
+        refused += usize::from(purge.is_some());
+        assert_eq!(write(&original, Variant::PurgeEveryModule).err(), purge);
+    }
+    assert!(refused > 0);
+}

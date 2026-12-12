@@ -5,8 +5,8 @@
 //! The starting packages are kept outside every repository, in the directory
 //! [`DIRECTORY`] names. It holds one `.xlsm` per Excel, saved by hand by that
 //! Excel and named for it, so a package's stem is the only record here of
-//! which Excel saved it. For each, the survey writes the seven variants of
-//! `tests/support/variant.rs`, #29's five and then #47's two, into a
+//! which Excel saved it. For each, the survey writes the eight variants of
+//! `tests/support/variant.rs`, #29's five, #47's two and then #53's one, into a
 //! temporary directory, removed afterwards, and asks the oracle to run
 //! `Probe` in the starting package and in each variant. It prints one row
 //! per package asked: the Excel that saved it, the Excel that opened it, the
@@ -74,7 +74,11 @@ fn each_starting_package_and_its_variants_are_asked_what_probe_returns() {
             ORIGINAL,
             Outcome::Asked(excel_oracle::asked_ran(&package, PROBE)),
         ));
-        for variant in Variant::ALL.into_iter().chain(Variant::SEPARATING) {
+        for variant in Variant::ALL
+            .into_iter()
+            .chain(Variant::SEPARATING)
+            .chain(Variant::FALLBACK)
+        {
             let outcome = match write(&bytes, variant) {
                 Ok(written) => {
                     let path = variants.put(&written_name(&saved_by, variant), &written.package);
@@ -329,6 +333,12 @@ fn the_two_variants_of_47_are_written_under_their_own_names() {
             "mac-16.115.3-purge-compressed-chunk-CRLF-padding.xlsm",
         ]
     );
+}
+
+#[test]
+fn the_variant_of_53_is_written_under_its_own_name() {
+    let names = Variant::FALLBACK.map(|variant| written_name("mac-16.115.3", variant));
+    assert_eq!(names, ["mac-16.115.3-purge-every-module.xlsm"]);
 }
 
 #[test]

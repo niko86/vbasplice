@@ -1,5 +1,5 @@
 //! The variant writer for #29's survey: a package in, the same package with
-//! one function changed, out, in one of seven shapes.
+//! one function changed, out, in one of eight shapes.
 //!
 //! The function is `Probe`, and every variant makes it return `"new"`. Which
 //! module holds it is found by reading: the one module whose source declares
@@ -34,6 +34,16 @@
 //!   raw chunk's, but of letters that repeat, so the same 4096 bytes are
 //!   stored as a compressed chunk. In a source saved with LF, CRLF is mixed
 //!   into LF exactly as in the raw chunk.
+//!
+//! One more, of #53, is the fallback #12 would take if p-code saved by
+//! another Excel proves to cause trouble ([`Variant::FALLBACK`]):
+//!
+//! - [`Variant::PurgeEveryModule`]: the purge, and every other module stream
+//!   loses its p-code too. It becomes the compressed source it already held,
+//!   the bytes from its `MODULEOFFSET` on, copied and not recompressed, and
+//!   every `MODULEOFFSET` becomes 0, a document module's included. A new
+//!   source the compressor would store as a raw chunk, which #47 found Excel
+//!   for Mac does not load, is refused rather than written.
 //!
 //! The compound file is edited in place with `cfb`, and every stream the
 //! variant does not target is left as it was. The package is rewritten part
@@ -76,6 +86,7 @@ pub enum Variant {
     PurgeRawChunk,
     PurgeRawChunkOwnEndings,
     PurgeCompressedChunk,
+    PurgeEveryModule,
 }
 
 impl Variant {
@@ -95,7 +106,13 @@ impl Variant {
         Variant::PurgeCompressedChunk,
     ];
 
-    /// The variant as #29 names it, or as #47 names its two.
+    /// The one of #53: the fallback #12 would take if p-code another Excel
+    /// saved proves to cause trouble. Apart from the other two groups, which
+    /// it neither belongs to nor changes.
+    pub const FALLBACK: [Variant; 1] = [Variant::PurgeEveryModule];
+
+    /// The variant as #29 names it, as #47 names its two, or as #53 names its
+    /// one.
     pub fn name(self) -> &'static str {
         match self {
             Variant::Stomp => "stomp",
@@ -105,6 +122,7 @@ impl Variant {
             Variant::PurgeRawChunk => "purge, raw chunk",
             Variant::PurgeRawChunkOwnEndings => "purge, raw chunk, own line endings",
             Variant::PurgeCompressedChunk => "purge, compressed chunk, CRLF padding",
+            Variant::PurgeEveryModule => "purge, every module",
         }
     }
 
@@ -201,6 +219,23 @@ pub fn write(package: &[u8], variant: Variant) -> Result<Written, Refusal> {
     if variant.purges() {
         put(&mut file, &module, &compress(&source))?;
         dir[at..at + 4].copy_from_slice(&[0; 4]);
+        if variant == Variant::PurgeEveryModule {
+            // Every other module keeps the compressed source its stream
+            // already holds, from its `MODULEOFFSET` on, sliced and not
+            // recompressed, and its offset becomes 0.
+            for (n, (other, &(at, offset))) in modules.iter().zip(&offsets).enumerate() {
+                if n == index {
+                    continue;
+                }
+                let path = format!("/VBA/{}", other.stream_name());
+                let bytes = read(&mut file, &path)?;
+                let compressed = bytes
+                    .get(offset as usize..)
+                    .ok_or_else(|| unsuitable("MODULEOFFSET is past the end of its stream"))?;
+                put(&mut file, &path, compressed)?;
+                dir[at..at + 4].copy_from_slice(&[0; 4]);
+            }
+        }
         put(&mut file, "/VBA/dir", &compress(&dir))?;
         put(&mut file, "/VBA/_VBA_PROJECT", &PURGED)?;
         let srp: Vec<String> = file
@@ -259,7 +294,8 @@ fn rewritten(source: &[u8]) -> Result<Vec<u8>, Refusal> {
 /// The new source as `variant` needs it: comment lines added past one chunk,
 /// or to exactly one chunk of bytes, which the compressor stores raw, or for
 /// [`Variant::PurgeCompressedChunk`] compressed. A chunk the compressor would
-/// not store as the variant intends is refused, not written.
+/// not store as the variant intends is refused, not written, and for
+/// [`Variant::PurgeEveryModule`] that is any raw chunk.
 fn pad(mut source: Vec<u8>, variant: Variant) -> Result<Vec<u8>, Refusal> {
     let ending: &[u8] = match variant {
         Variant::PurgeSeveralChunks | Variant::PurgeRawChunk | Variant::PurgeCompressedChunk => {
@@ -267,6 +303,20 @@ fn pad(mut source: Vec<u8>, variant: Variant) -> Result<Vec<u8>, Refusal> {
         }
         Variant::PurgeRawChunkOwnEndings => line_ending(&source),
         Variant::Stomp | Variant::VersionOnly | Variant::Purge => return Ok(source),
+        // #47 found that Excel for Mac does not load a raw chunk, so this
+        // variant, whose question is the p-code alone, never writes one.
+        Variant::PurgeEveryModule => {
+            let compressed = compress(&source);
+            let mut at = 1;
+            while at + 1 < compressed.len() {
+                let header = u16::from_le_bytes([compressed[at], compressed[at + 1]]);
+                if header & 0x8000 == 0 {
+                    return Err(unsuitable("the new source would be stored as a raw chunk"));
+                }
+                at += usize::from(header & 0x0FFF) + 3;
+            }
+            return Ok(source);
+        }
     };
     if !source.ends_with(ending) {
         source.extend(ending);
