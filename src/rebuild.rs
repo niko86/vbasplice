@@ -366,6 +366,34 @@ mod tests {
         );
     }
 
+    /// `replace` cannot reach this: it reads the VBA project part, and so
+    /// decompresses it, before the rebuild, and the crate as built here
+    /// reads only stored and deflate, so such a package is unreadable first.
+    /// The rebuild reads entries raw, so here it is reached.
+    #[test]
+    fn a_part_stored_by_a_method_office_does_not_write_is_refused() {
+        let mut bytes = container(CompressionMethod::Stored, "");
+        let central = {
+            let mut archive = ZipArchive::new(Cursor::new(&bytes[..])).unwrap();
+            let entry = archive.by_index_raw(0).unwrap();
+            assert_eq!(entry.name(), "xl/workbook.xml");
+            assert_eq!(entry.header_start(), 0);
+            usize::try_from(entry.central_header_start()).unwrap()
+        };
+        // 12 is bzip2, which this crate's `zip` is built without.
+        bytes[8..10].copy_from_slice(&12_u16.to_le_bytes());
+        bytes[central + 10..central + 12].copy_from_slice(&12_u16.to_le_bytes());
+
+        let err = rebuild(&bytes, "xl/workbook.xml", b"<workbook a=\"1\"/>").unwrap_err();
+
+        assert_eq!(err.code(), crate::ErrorCode::Refused, "{err}");
+        assert!(
+            err.message()
+                .contains("stores xl/workbook.xml by compression method"),
+            "{err}"
+        );
+    }
+
     #[test]
     fn writing_the_bytes_a_part_already_holds_gives_back_the_container_it_was() {
         let bytes = container(CompressionMethod::Deflated, "");
