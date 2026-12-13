@@ -286,7 +286,9 @@ fn put_help_says_what_is_not_checked_and_where_it_is_proved() {
     assert!(help.contains("signature cannot be checked"), "{help}");
     for said in [
         "proved on Excel for Mac 16.115.3",
-        "Windows is not yet checked",
+        "Excel for Windows 16.0.20527.20194, 64-bit",
+        "a package saved by either",
+        "not yet tested on 32-bit Windows",
         "Only .xlsm, .xlsb and bare VBA projects are written",
     ] {
         assert!(help.contains(said), "{said:?} in {help}");
