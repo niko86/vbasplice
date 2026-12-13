@@ -288,7 +288,7 @@ fn put_help_says_what_is_not_checked_and_where_it_is_proved() {
         "proved on Excel for Mac 16.115.3",
         "Excel for Windows 16.0.20527.20194, 64-bit",
         "a package saved by either",
-        "32-bit Windows is not checked",
+        "not yet tested on 32-bit Windows",
         "Only .xlsm, .xlsb and bare VBA projects are written",
     ] {
         assert!(help.contains(said), "{said:?} in {help}");

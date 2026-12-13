@@ -98,8 +98,9 @@ pub enum Command {
     /// the package beside it, so check that the package it came from is not
     /// signed. The write is proved on Excel for Mac 16.115.3 and on Excel for
     /// Windows 16.0.20527.20194, 64-bit, each way: written into a package
-    /// saved by either, the new source opens clean in both and runs. 32-bit
-    /// Windows is not checked. Only .xlsm, .xlsb and bare VBA projects are written.
+    /// saved by either, the new source opens clean in both and runs. put is
+    /// not yet tested on 32-bit Windows. Only .xlsm, .xlsb and bare VBA
+    /// projects are written.
     #[command(
         after_help = "Examples:\n  vbasplice put Book1.xlsm Module1 Module1.bas\n  \
                             vbasplice put Book1.xlsm Module1 Module1.bas --raw"
