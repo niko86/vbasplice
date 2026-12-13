@@ -154,7 +154,7 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 [[package]]
 name = "excel-oracle"
 version = "0.1.0"
-source = "git+https://github.com/niko86/excel-oracle?rev=9b1587ea42e79167168d8a8ea46809a8861ecea3#9b1587ea42e79167168d8a8ea46809a8861ecea3"
+source = "git+https://github.com/niko86/excel-oracle?rev=67cb959d2daafa4c9d68ca09ecb820667ff1bd43#67cb959d2daafa4c9d68ca09ecb820667ff1bd43"
 
 [[package]]
 name = "flate2"
