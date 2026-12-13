@@ -43,7 +43,9 @@ what was seen, not observed), or **Not checked**.
    p-code dropped and `MODULEOFFSET` set to 0. LibreOffice writes VBA projects in exactly
    that form. That Excel then opens the file and runs the new source is **reported** by
    Mandiant and NVISO for `.doc`/`.xls`/`.pub`, and was **Not checked** here for `.xlsm`.
-   Excel for Mac 16.115.3 has since done it for a package it saved (§9, #29).
+   Excel for Mac 16.115.3 has since done it for a package it saved, and it and Excel for
+   Windows 16.0.20527.20194, 64-bit, have each done it for a package the other saved
+   (§9, #29).
 5. **The container can be edited in place, sector by sector.** CFB is a FAT file system in a
    file; a stream is rewritten through its existing chain, growing into free or appended
    sectors. With `cfb` 0.17.0 in place over a `Cursor<Vec<u8>>`, replacing one module
@@ -235,7 +237,8 @@ only (§6). Excel's output is up to about 16% larger, consistent with a cheaper 
   same way); Excel 2010 and 2013; whether keeping the module p-code under version 0xFFFF is
   accepted as readily as dropping it; whether a cache-less project raises Excel's repair
   dialog. The Walmart Labs stomping write-up that the security literature cites returned
-  HTTP 403 and was not read. Excel for Mac 16.115.3 has since answered part of this (§9).
+  HTTP 403 and was not read. Excel for Mac 16.115.3 and Excel for Windows 16.0.20527.20194,
+  64-bit, have since answered part of this (§9).
 
 ## 4. Signatures
 
@@ -439,8 +442,19 @@ caches kept): it runs the old code on matching Excel, and analysis tools flag it
    cache and the `__SRP_*` streams with the version made `0xFFFF`, and `Probe` answered
    `#NAME?`: no value came back on the Excel that saved it.
    `Probe` was run from a formula, not `run VB macro` (excel-oracle's ADR-0002).
-   **Still open:** Windows 32-bit and 64-bit, and the cross runs (saved by one Excel,
-   opened by another) that settle whether module p-code may be kept (#37).
+   Windows and the cross runs followed, below.
+
+   **Answered on Excel for Mac 16.115.3 and Excel for Windows 16.0.20527.20194, 64-bit**
+   (2026-12-13, one package saved by hand by each, every variant opened by both: 40 runs,
+   all answered; the combined table is on #29, the Windows runs on #37). An Excel runs a
+   module's p-code only if it saved that p-code itself: stomp gave `"old"` where the Excel
+   that saved the package opened it, and `"new"` where the other did. Once the module's
+   p-code and the project cache are dropped, every Excel compiles the source and runs it:
+   the purge, the purge of every module, and `put`'s own write each opened clean and gave
+   `"new"` in all four pairings. So a write may not keep the module's p-code. Version-only,
+   which keeps it under version `0xFFFF`, gave `"new"` across platforms, but `#NAME?` on the
+   Mac's own package and a repair dialog on Windows' own. **Still open:** Windows 32-bit, as
+   the Excel that saves and as the Excel that opens.
 2. **Does Excel accept the spec compressor's output?** It differs from Excel's own; Evil
    Clippy, OfficePurge and LibreOffice ship similar encoders and report working files, but
    none of that was observed here. Test: the same oracle case, plus one source over 4096
@@ -450,8 +464,15 @@ caches kept): it runs the old code on matching Excel, and analysis tools flag it
    several loaded and gave `"new"`. So that Excel accepts the spec compressor's compressed
    chunks, in the module's source and in `dir`. The raw-chunk purge opened clean, but
    Visual Basic did not load the module, and Excel then offered to repair. vbasplice reads
-   it back correctly. **Still open:** why the raw chunk fails, which is #47's question, and
-   Windows (#37).
+   it back correctly. #47 has since found that the raw chunk itself is the cause, not the
+   source's line endings: Excel for Mac refuses a raw chunk that follows MS-OVBA 2.4.1.3.
+
+   **Answered on Excel for Mac 16.115.3 and Excel for Windows 16.0.20527.20194, 64-bit**
+   (#29, #37). Every compressed purge, in one chunk or several or padded with CRLF, opened
+   clean and gave `"new"` on both, for the package either saved. The raw chunk fails on
+   both: it opens clean, but the module does not load (`#NAME?` on Windows; on the Mac,
+   Visual Basic's error and then an offer to repair). So `put` writes no raw chunk, and
+   refuses a source that would need one (ADR-0003). **Still open:** Windows 32-bit.
 3. **Is decompressed source byte-stable across Excel versions that save an unchanged
    project?** If not, the fingerprint needs more normalisation than line endings. Test: a
    read-only pass over the corpus (Excel 14 and 16 packages), and a fixture saved by Mac and
@@ -460,7 +481,9 @@ caches kept): it runs the old code on matching Excel, and analysis tools flag it
 Lesser unknowns: whether a cache-less project raises the repair dialog (the oracle would
 see it). On Excel for Mac 16.115.3 it does not. Both purges that loaded opened clean, with
 every `__SRP_*` removed and the changed module's p-code dropped. The other modules' p-code
-was kept, as the purge keeps it. Windows is open (#29, #37). Also open: how Excel treats a
-present-but-invalid signature; whether purged p-code left in free sectors matters to the
-caller (removing it means rewriting the whole container, which the splice rule forbids, so it
-would be a separate, explicit operation).
+was kept, as the purge keeps it. Excel for Windows 16.0.20527.20194, 64-bit, does not raise
+it either: every write that dropped the project cache opened clean there, for the package
+either Excel saved, and so did the purge of every module on both (#29, #37). Windows 32-bit
+is open. Also open: how Excel treats a present-but-invalid signature; whether purged p-code
+left in free sectors matters to the caller (removing it means rewriting the whole container,
+which the splice rule forbids, so it would be a separate, explicit operation).
