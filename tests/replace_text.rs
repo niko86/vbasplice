@@ -228,3 +228,71 @@ fn utf_8_is_read_as_it_is() {
         source
     );
 }
+
+/// A source an editor saved with a UTF-8 byte-order mark, which Notepad on
+/// Windows can: `get`, edit, the mark put before it, `replace_text`, `get`.
+/// The mark is dropped, so what comes back is the edited text without it,
+/// stored as if it had never been there.
+fn round_trip_with_a_mark(input: &[u8], name: &str, extra: &str) {
+    let (text, _) = get(input, name);
+    let edited = format!("{text}{extra}");
+
+    let replaced = replace_text(input, name, &format!("\u{FEFF}{edited}")).unwrap();
+
+    assert!(replaced.changed);
+    let output = replaced.bytes.expect("a change gives back bytes");
+    let unmarked = replace_text(input, name, &edited).unwrap().bytes.unwrap();
+    assert_eq!(output, unmarked, "written as if it had no mark");
+    let (read_back, stored) = get(&output, name);
+    assert_eq!(read_back, edited);
+    assert!(!stored.starts_with(b"\xEF\xBB\xBF"), "{stored:?}");
+}
+
+#[test]
+fn a_leading_byte_order_mark_is_dropped_in_1252() {
+    round_trip_with_a_mark(&fixture("plain"), "Module1", "' café\r\n");
+}
+
+#[test]
+fn a_leading_byte_order_mark_is_dropped_in_1251() {
+    round_trip_with_a_mark(&fixture("code page 1251"), "Модуль1", "' Привет\r\n");
+}
+
+/// The no-change check compares after the mark is dropped.
+#[test]
+fn the_stored_source_behind_a_byte_order_mark_changes_nothing() {
+    let input = fixture("plain");
+    let (text, _) = get(&input, "Module1");
+
+    let replaced = replace_text(&input, "Module1", &format!("\u{FEFF}{text}")).unwrap();
+
+    assert!(!replaced.changed);
+    assert_eq!(replaced.bytes, None);
+}
+
+/// Only a mark at the very start is dropped: anywhere else U+FEFF is a
+/// character like any other, which code page 1252 cannot hold.
+#[test]
+fn a_byte_order_mark_that_is_not_first_is_refused_in_1252() {
+    let source = "Attribute VB_Name = \"Module1\"\r\n' \u{FEFF}\r\n";
+
+    let err = replace_text(&in_code_page(1252), "Module1", source).unwrap_err();
+
+    assert_eq!(err.code(), ErrorCode::Refused);
+    let message = err.message();
+    assert!(message.contains("U+FEFF"), "{message}");
+    assert!(message.contains("line 2, column 3"), "{message}");
+}
+
+/// Only one mark is dropped: a second, now first, is a character.
+#[test]
+fn a_second_byte_order_mark_is_refused_in_1252() {
+    let source = "\u{FEFF}\u{FEFF}Attribute VB_Name = \"Module1\"\r\n";
+
+    let err = replace_text(&in_code_page(1252), "Module1", source).unwrap_err();
+
+    assert_eq!(err.code(), ErrorCode::Refused);
+    let message = err.message();
+    assert!(message.contains("U+FEFF"), "{message}");
+    assert!(message.contains("line 1"), "{message}");
+}

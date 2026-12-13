@@ -59,6 +59,54 @@ fn get_edit_put_get_round_trips_text_beyond_ascii() {
     );
 }
 
+/// `get`, edit, the edit saved with a UTF-8 byte-order mark before it, as
+/// Notepad on Windows can save it, `put`, `get`: the mark is dropped.
+fn put_with_a_mark(name: &str, code_page: u16, extra: &str) {
+    let dir = dir(name);
+    let file = project(&dir, code_page);
+    let got = run(&["get", path(&file), "Module1"]);
+    assert_eq!(exit_code(&got), 0, "{}", stderr(&got));
+    let edited = format!("{}{extra}", stdout(&got));
+    let source = dir.join("Module1.bas");
+    std::fs::write(&source, format!("\u{FEFF}{edited}")).unwrap();
+
+    let put = run(&["put", path(&file), "Module1", path(&source)]);
+
+    assert_eq!(exit_code(&put), 0, "{}", stderr(&put));
+    assert_eq!(stdout(&run(&["get", path(&file), "Module1"])), edited);
+    let raw = run(&["get", path(&file), "Module1", "--raw"]);
+    assert!(!raw.stdout.starts_with(b"\xEF\xBB\xBF"), "{:?}", raw.stdout);
+}
+
+#[test]
+fn a_leading_byte_order_mark_is_dropped_in_1252() {
+    put_with_a_mark("mark-1252", 1252, "' café\r\n");
+}
+
+#[test]
+fn a_leading_byte_order_mark_is_dropped_in_1251() {
+    put_with_a_mark("mark-1251", 1251, "' Привет\r\n");
+}
+
+/// `--raw` stores bytes as given, a leading mark's among them. The mark is
+/// on a line of its own, because a mark before `Attribute VB_Name` hides the
+/// line from the check that the source names its module, as any other bytes
+/// before it would.
+#[test]
+fn put_raw_keeps_a_leading_byte_order_mark() {
+    let dir = dir("mark-raw");
+    let file = project(&dir, 1252);
+    let new = b"\xEF\xBB\xBF\r\nAttribute VB_Name = \"Module1\"\r\nOption Private Module\r\n";
+    let source = dir.join("Module1.bas");
+    std::fs::write(&source, new).unwrap();
+
+    let put = run(&["put", path(&file), "Module1", path(&source), "--raw"]);
+
+    assert_eq!(exit_code(&put), 0, "{}", stderr(&put));
+    let raw = run(&["get", path(&file), "Module1", "--raw"]);
+    assert_eq!(raw.stdout, new);
+}
+
 /// Run a `put` without `--raw` of `source` that must be refused: check that
 /// it exits 4 having written nothing, and give back its message.
 fn refused(name: &str, code_page: u16, source: &[u8]) -> String {
@@ -131,4 +179,5 @@ fn put_help_describes_both_modes() {
     assert!(help.contains("code page"), "{help}");
     assert!(help.contains("--raw"), "{help}");
     assert!(!help.contains("Required for now"), "{help}");
+    assert!(help.contains("byte-order mark"), "{help}");
 }

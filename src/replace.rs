@@ -103,12 +103,19 @@ pub fn replace(bytes: &[u8], name: &str, source: &[u8]) -> Result<Replaced> {
 /// code page with the tables `get` decodes with, so that what `get` printed,
 /// edited, is put back. Its line endings are stored as given.
 ///
+/// A byte-order mark (U+FEFF) at the very start of `source` is dropped before
+/// it is encoded, and before it is compared with the stored source: an editor
+/// may save one, `get` never prints one, and VBA source cannot begin with
+/// one, so dropping it cannot change what the caller meant. Only that one is
+/// dropped; a U+FEFF anywhere else is a character like any other.
+///
 /// # Errors
 ///
 /// Those of [`replace`], and [`Refused`](crate::ErrorCode::Refused) for a
 /// character the code page cannot hold, and for any character beyond ASCII
 /// in a project that records code page 0 ([`text`](crate::text)).
 pub fn replace_text(bytes: &[u8], name: &str, source: &str) -> Result<Replaced> {
+    let source = source.strip_prefix('\u{FEFF}').unwrap_or(source);
     splice(bytes, name, New::Text(source))
 }
 
