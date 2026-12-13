@@ -1,0 +1,160 @@
+# Builds the release archives for a tag, and runs only when someone starts it
+# by hand: from the Actions tab, or `gh workflow run release.yml`. Nothing here
+# runs on a push, a tag, a pull request or a schedule; `test.yml` is the only
+# workflow those start. A release is a deliberate act, so pushing a tag builds
+# nothing, and this is the step after it (`docs/releasing.md`).
+#
+# The only workflow that builds on more than one platform. This repository is
+# public, so its minutes are free and the platform choice below is not about
+# cost: it is there so that one platform can be built again, or added late,
+# without rebuilding the others.
+#
+# Adapted from xlsplice's `.github/workflows/release.yml` at 6441d14
+# (niko86/xlsplice), not shared with it: the two tools are released apart.
+# vbasplice has no skill file, so its archives carry the README instead, and
+# the release is created as a draft, so that its notes are read before they
+# are public.
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The tag to build, which must already exist (e.g. v0.1.0)"
+        required: true
+        type: string
+      platforms:
+        description: "Which to build: all three targets, or Linux alone."
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - linux
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      # One target failing should not hide what the other two would have said.
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.platforms == 'all'
+          && '[{"target":"aarch64-apple-darwin","runner":"macos-latest","archive":"tar.gz"},{"target":"x86_64-pc-windows-msvc","runner":"windows-latest","archive":"zip"},{"target":"x86_64-unknown-linux-gnu","runner":"ubuntu-latest","archive":"tar.gz"}]'
+          || '[{"target":"x86_64-unknown-linux-gnu","runner":"ubuntu-latest","archive":"tar.gz"}]') }}
+
+    steps:
+      # The tag, not the branch this was started from: a binary in a release
+      # must be a build of the commit the release names.
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      # A tag that disagrees with the manifest would publish a release whose
+      # binaries report a different version from their own archive names, so
+      # it is caught before anything is built.
+      - name: The tag and the manifest must agree
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          tagged="${TAG#v}"
+          manifest="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
+          if [ "$tagged" != "$manifest" ]; then
+            echo "tag ${TAG} says $tagged, Cargo.toml says $manifest" >&2
+            exit 1
+          fi
+
+      # `--locked`, so that the binary is built from the lock file the tag
+      # holds. The test-only `fixtures` feature is not on: only the
+      # dev-dependency on this crate turns it on, and a build of the binary
+      # does not see dev-dependencies.
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+
+      # The binary with the README, which is its manual (the contract, the
+      # exit codes, what each verb does and refuses), and the licence.
+      - name: Pack the binary, the README and the licence
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          name="vbasplice-${TAG}-${{ matrix.target }}"
+          mkdir -p "staging/$name"
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            cp "target/${{ matrix.target }}/release/vbasplice.exe" "staging/$name/"
+          else
+            cp "target/${{ matrix.target }}/release/vbasplice" "staging/$name/"
+          fi
+          cp README.md LICENSE "staging/$name/"
+          cd staging
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            7z a "../$name.zip" "$name"
+          else
+            tar --create --gzip --file "../$name.tar.gz" "$name"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vbasplice-${{ matrix.target }}
+          path: vbasplice-*.tar.gz
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vbasplice-${{ matrix.target }}-zip
+          path: vbasplice-*.zip
+          if-no-files-found: ignore
+
+  publish:
+    name: publish the release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      # One job publishes, rather than three racing to create the same
+      # release.
+      - uses: actions/download-artifact@v4
+        with:
+          path: archives
+          merge-multiple: true
+
+      # A run may build the whole release, or one platform built again or
+      # arriving late. Both are ordinary, so this uploads to the release if
+      # there is one and creates it if there is not.
+      #
+      # A release it creates is a draft. Its notes are generated from the
+      # pull requests merged since the last release, and this repository is
+      # public: the notes are read, and published, by hand
+      # (`docs/releasing.md`), so that nothing private is made public by a
+      # workflow.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          ls -l archives
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" archives/* --clobber
+          else
+            gh release create "$TAG" \
+              --draft \
+              --verify-tag \
+              --title "$TAG" \
+              --generate-notes \
+              archives/*
+          fi

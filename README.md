@@ -19,6 +19,10 @@ Early days: what the tool covers is being settled in the issues. So far it reads
 
 A VBA project's text is stored in a code page, which the project records. Some record 0, which means whatever the code page was on the machine that saved them. vbasplice reads those in the code page of the project's locale. It checks that choice against the names the project also stores in Unicode, and uses whichever Windows code page reproduces them. It always warns on stderr, saying which code page it chose and how sure it is, and `info --json` gives it as `assumed_code_page`.
 
+## Releases
+
+Each release, on the [releases page](https://github.com/niko86/vbasplice/releases), carries one archive per target (macOS on Apple silicon, Windows x64, Linux x64), holding the binary, this README and the licence. How a release is cut is in [`docs/releasing.md`](docs/releasing.md).
+
 ## The contract
 
 Every command speaks the same contract as xlsplice's.
