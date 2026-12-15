@@ -8,6 +8,7 @@ use clap::{Parser, Subcommand};
 
 use vbasplice::fingerprint::Scheme;
 use vbasplice::help::Topic;
+use vbasplice::language::Rule;
 
 /// Reads the VBA project inside an Office package.
 #[derive(Debug, Parser)]
@@ -31,7 +32,7 @@ pub struct Cli {
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Explain part of the contract at length: what the JSON envelope
-    /// carries, or what the exit codes mean.
+    /// carries, what the exit codes mean, or which rules lint has.
     #[command(after_help = "Example:\n  vbasplice help exit-codes")]
     Help {
         /// What to explain.
@@ -161,9 +162,11 @@ pub enum Command {
     /// code and no Option Explicit statement. Lines count from 1 in the
     /// source as get prints it, Attribute lines included. A locked project
     /// is read like any other. If one module's source does not decode from
-    /// the project's code page, nothing is answered.
+    /// the project's code page, nothing is answered. `vbasplice help rules`
+    /// lists every rule.
     #[command(after_help = "Examples:\n  vbasplice lint Book1.xlsm\n  \
-                            vbasplice lint Book1.xlsm Module1 --json")]
+                            vbasplice lint Book1.xlsm Module1 --json\n  \
+                            vbasplice lint Book1.xlsm --rule option-explicit-missing")]
     Lint {
         /// The package (.xlsm, .xlsb, .docm, .pptm) or VBA project to read.
         #[arg(value_name = "FILE")]
@@ -173,6 +176,11 @@ pub enum Command {
         /// every module, in order of name.
         #[arg(value_name = "MODULE")]
         module: Option<String>,
+
+        /// Answer only this rule's findings, by its id. Give it again for
+        /// each rule wanted. Without it, every rule is run.
+        #[arg(long = "rule", value_name = "ID", value_parser = rule())]
+        rules: Vec<Rule>,
     },
 
     /// Print the version of vbasplice.
@@ -197,6 +205,15 @@ fn scheme() -> impl TypedValueParser<Value = Scheme> {
         Scheme::ALL.map(|scheme| PossibleValue::new(scheme.as_str()).help(scheme.description())),
     )
     .map(|name| Scheme::named(&name).expect("clap offers only the names it was given"))
+}
+
+/// What `--rule` accepts: the ids of the rules the library has, so an id
+/// there is no rule for is clap's usage error, as an unknown scheme is.
+fn rule() -> impl TypedValueParser<Value = Rule> {
+    PossibleValuesParser::new(
+        Rule::ALL.map(|rule| PossibleValue::new(rule.id()).help(rule.looks_for())),
+    )
+    .map(|id| Rule::named(&id).expect("clap offers only the ids it was given"))
 }
 
 /// Whether `--json` appears in `argv` as a flag.

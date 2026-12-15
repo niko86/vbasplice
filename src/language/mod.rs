@@ -37,6 +37,29 @@ impl Rule {
             }
         }
     }
+
+    /// What the rule looks for: one line, fixed, for a list of the rules.
+    pub fn looks_for(self) -> &'static str {
+        match self {
+            Rule::OptionExplicitMissing => {
+                "A module that has code and no Option Explicit statement."
+            }
+        }
+    }
+
+    /// What the rule is about, as a list of the rules names it: `language`
+    /// for a rule about the language, which holds in any host.
+    pub fn host(self) -> &'static str {
+        match self {
+            Rule::OptionExplicitMissing => "language",
+        }
+    }
+
+    /// The rule with the id `id`, or `None` for an id no rule has. An id is
+    /// matched as it is written.
+    pub fn named(id: &str) -> Option<Rule> {
+        Rule::ALL.into_iter().find(|rule| rule.id() == id)
+    }
 }
 
 /// One place in a source where a rule matched. Lines count from 1 in the
@@ -49,6 +72,14 @@ pub struct Finding {
     pub first_line: usize,
     /// Its last line.
     pub last_line: usize,
+}
+
+/// The findings of the rules in `rules`, and of no other, in `source`, a
+/// module's source as text. Where no rule is wanted there are none.
+pub fn findings_of(source: &str, rules: &[Rule]) -> Vec<Finding> {
+    let mut found = findings(source);
+    found.retain(|finding| rules.contains(&finding.rule));
+    found
 }
 
 /// The findings of every rule in `source`, a module's source as text.

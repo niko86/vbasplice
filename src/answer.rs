@@ -16,6 +16,7 @@ use crate::code_page::AssumedCodePage;
 use crate::error::{Error, Result};
 use crate::fingerprint::Scheme;
 use crate::help::Topic;
+use crate::language::Rule;
 use crate::lint::Findings;
 use crate::modules::Modules;
 use crate::open::Opened;
@@ -142,9 +143,58 @@ struct HelpTopic {
     text: String,
 }
 
-/// What `help` answers: the topic's text, whole.
+/// The columns of `help rules`: one row a rule.
+const RULE_HEADERS: &[&str] = &["RULE", "HOST", "LOOKS FOR"];
+
+/// The payload of `help rules --json`: what every topic carries, and the
+/// rows as members.
+#[derive(Serialize)]
+struct RuleList {
+    topic: &'static str,
+    text: String,
+    rules: Vec<RuleRow>,
+}
+
+/// One rule, as `help rules --json` gives it.
+#[derive(Serialize)]
+struct RuleRow {
+    id: &'static str,
+    host: &'static str,
+    looks_for: &'static str,
+}
+
+/// What `help` answers: the topic's text, whole. The rules are facts and
+/// not prose, so that topic answers as a verb does: one row a rule, built
+/// from [`Rule::ALL`], with the same rows as text beside them under `--json`,
+/// where a caller may print `text` whatever the topic.
 pub fn topic(topic: Topic) -> Result<Answer> {
     let text = topic.text();
+    if topic == Topic::Rules {
+        let rules = Rule::ALL.map(|rule| RuleRow {
+            id: rule.id(),
+            host: rule.host(),
+            looks_for: rule.looks_for(),
+        });
+        let rows = rules
+            .iter()
+            .map(|row| {
+                vec![
+                    row.id.to_owned(),
+                    row.host.to_owned(),
+                    row.looks_for.to_owned(),
+                ]
+            })
+            .collect();
+        return Answer::rows(
+            RuleList {
+                topic: topic.as_str(),
+                text,
+                rules: rules.into(),
+            },
+            RULE_HEADERS,
+            rows,
+        );
+    }
     let line = text.trim_end().to_owned();
     Answer::line(
         HelpTopic {
@@ -493,8 +543,18 @@ struct FindingRow {
 /// every module, in order of name. A package with no VBA project has none,
 /// unless a module was named, which it then has not, as for `get`.
 pub fn lint(opened: Opened, module: Option<&str>) -> Result<Answer> {
+    lint_of(opened, module, &[])
+}
+
+/// What `lint` answers with `--rule`: the same, of the rules in `rules` and
+/// of no other. With no rule named, every rule is run.
+pub fn lint_of(opened: Opened, module: Option<&str>, rules: &[Rule]) -> Result<Answer> {
+    let rules = match rules.is_empty() {
+        true => &Rule::ALL[..],
+        false => rules,
+    };
     let found = match (opened, module) {
-        (Opened::VbaProject(mut project), _) => project.findings(module)?,
+        (Opened::VbaProject(mut project), _) => project.findings_of(module, rules)?,
         (Opened::NoVbaProject, Some(name)) => return Err(no_vba_project(name)),
         (Opened::NoVbaProject, None) => Findings {
             findings: Vec::new(),

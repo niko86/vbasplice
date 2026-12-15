@@ -14,7 +14,9 @@ Early days: what the tool covers is being settled in the issues. So far it reads
 
   - **`fp2`**, the default ([`docs/fingerprint-fp2.md`](docs/fingerprint-fp2.md)), drops a form's `Attribute VB_Base` line, whose two GUIDs Excel makes new at every save, and keeps every other `Attribute` line. A form's fingerprint, and its project's, then survive a save.
   - **`fp1`** ([`docs/fingerprint.md`](docs/fingerprint.md)) keeps every `Attribute` line, so a form's fingerprint changes at every save. Use `--scheme fp1` to compare with fingerprints taken before `fp2`.
-- **`vbasplice lint FILE [MODULE]`** lists findings: each is a place in a module's source where a rule matched, given as the module, its first and last line, the rule's id and one sentence. Lines count from 1 in the source as `get` prints it, `Attribute` lines included. The sentence is fixed for the rule and never quotes the source, so an answer carries nothing out of the package but module names and line numbers. Without `MODULE`, every module is read, in order of name; with it, that one, matched without regard to case. Nothing is written, and findings exit 0: an exit code still means only that the tool failed. A locked project is read like any other. If one module's source does not decode from the project's code page, the whole answer is refused. A package with no VBA project answers no findings.
+- **`vbasplice lint FILE [MODULE] [--rule ID]…`** lists findings: each is a place in a module's source where a rule matched, given as the module, its first and last line, the rule's id and one sentence. Lines count from 1 in the source as `get` prints it, `Attribute` lines included. The sentence is fixed for the rule and never quotes the source, so an answer carries nothing out of the package but module names and line numbers. Without `MODULE`, every module is read, in order of name; with it, that one, matched without regard to case. Nothing is written, and findings exit 0: an exit code still means only that the tool failed. A locked project is read like any other. If one module's source does not decode from the project's code page, the whole answer is refused. A package with no VBA project answers no findings.
+
+  `--rule ID` answers only that rule's findings, and is given again for each rule wanted; without it, every rule is run. An id there is no rule for is a usage error. `vbasplice help rules` lists every rule the binary has, one row a rule: its id, its host and what it looks for. A rule whose host is `language` is about the language, and holds in any host.
 
   There is one rule so far. Its id is frozen:
 
@@ -39,7 +41,7 @@ Every command speaks the same contract as xlsplice's.
 - **Warnings go to stderr** as `warning: ` and the message, with `--json` or without it, and do not change the exit code.
 - **A failure without `--json` says nothing on stdout** and writes `error: ` and the message to stderr.
 
-`vbasplice help json` and `vbasplice help exit-codes` say the same from the binary.
+`vbasplice help json` and `vbasplice help exit-codes` say the same from the binary. `vbasplice help rules` is the one topic that is rows and not prose: under `--json` it carries them as `rules`, each with `id`, `host` and `looks_for`, and as a table in `text`.
 
 ### Exit codes
 
