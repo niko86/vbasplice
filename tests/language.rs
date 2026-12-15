@@ -10,7 +10,7 @@ use vbasplice::language::{self, Host, Rule};
 /// The rule ids and their sentences, transcribed and not derived, as the
 /// exit-code table is pinned: an id is frozen once released, so a rename
 /// fails here.
-const RULES: [(&str, Rule, &str); 3] = [
+const RULES: [(&str, Rule, &str); 5] = [
     (
         "option-explicit-missing",
         Rule::OptionExplicitMissing,
@@ -28,6 +28,18 @@ const RULES: [(&str, Rule, &str); 3] = [
         Rule::IntegerDeclared,
         "The statement declares something As Integer, which overflows past 32,767; a Long \
          holds any row number.",
+    ),
+    (
+        "activecell-use",
+        Rule::ActivecellUse,
+        "The statement uses ActiveCell, so what it does depends on where the cursor is; a \
+         range addressed by its sheet does not.",
+    ),
+    (
+        "copy-paste-special",
+        Rule::CopyPasteSpecial,
+        "The statement calls PasteSpecial, which goes through the clipboard; assigning the \
+         values, or copying to a destination, does not.",
     ),
 ];
 

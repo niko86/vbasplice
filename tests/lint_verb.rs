@@ -78,6 +78,7 @@ fn lint_under_json_gives_the_findings_of_every_module_in_order_of_name() {
                     "message": SENTENCE,
                 },
             ],
+            "rules_not_run": [],
         })
     );
     assert_eq!(rendered.stderr, "");
@@ -154,7 +155,12 @@ fn a_package_with_no_vba_project_answers_no_findings() {
     let rendered = lint(&bytes, None, JSON);
     assert_eq!(
         json(&rendered),
-        serde_json::json!({"ok": true, "schema_version": 1, "findings": []})
+        serde_json::json!({
+            "ok": true,
+            "schema_version": 1,
+            "findings": [],
+            "rules_not_run": [],
+        })
     );
     assert_eq!(rendered.exit, 0);
 

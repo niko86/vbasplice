@@ -53,6 +53,16 @@ impl<'a> Statement<'a> {
     pub(super) fn holds(&self, keywords: &[&str]) -> bool {
         self.after(keywords).is_some()
     }
+
+    /// Whether the statement holds the name `member` straight after a `.`:
+    /// a member access ([MS-VBAL] 5.6.12), or the member of a `With` block's
+    /// object ([MS-VBAL] 5.6.15). Whitespace and a line continuation
+    /// between the two are no part of a statement's tokens here.
+    pub(super) fn holds_member(&self, member: &str) -> bool {
+        self.words.windows(2).any(|pair| {
+            pair[0].kind == Kind::Special && pair[0].text == "." && is(&pair[1], member)
+        })
+    }
 }
 
 /// Whether `token` is the keyword `keyword`.

@@ -63,14 +63,20 @@ pub enum Rule {
     ResumeNextUnrestored,
     /// A statement that declares something `As Integer`.
     IntegerDeclared,
+    /// A statement that uses Excel's `ActiveCell`.
+    ActivecellUse,
+    /// A statement that calls Excel's `.PasteSpecial`.
+    CopyPasteSpecial,
 }
 
 impl Rule {
     /// Every rule, in the order they are listed.
-    pub const ALL: [Rule; 3] = [
+    pub const ALL: [Rule; 5] = [
         Rule::OptionExplicitMissing,
         Rule::ResumeNextUnrestored,
         Rule::IntegerDeclared,
+        Rule::ActivecellUse,
+        Rule::CopyPasteSpecial,
     ];
 
     /// The rule's id, frozen once released.
@@ -79,6 +85,8 @@ impl Rule {
             Rule::OptionExplicitMissing => "option-explicit-missing",
             Rule::ResumeNextUnrestored => "resume-next-unrestored",
             Rule::IntegerDeclared => "integer-declared",
+            Rule::ActivecellUse => "activecell-use",
+            Rule::CopyPasteSpecial => "copy-paste-special",
         }
     }
 
@@ -98,6 +106,14 @@ impl Rule {
                 "The statement declares something As Integer, which overflows past 32,767; \
                  a Long holds any row number."
             }
+            Rule::ActivecellUse => {
+                "The statement uses ActiveCell, so what it does depends on where the cursor \
+                 is; a range addressed by its sheet does not."
+            }
+            Rule::CopyPasteSpecial => {
+                "The statement calls PasteSpecial, which goes through the clipboard; \
+                 assigning the values, or copying to a destination, does not."
+            }
         }
     }
 
@@ -111,6 +127,8 @@ impl Rule {
                 "An On Error Resume Next that nothing later in its procedure undoes."
             }
             Rule::IntegerDeclared => "A statement that declares something As Integer.",
+            Rule::ActivecellUse => "A statement that uses ActiveCell.",
+            Rule::CopyPasteSpecial => "A statement that calls .PasteSpecial.",
         }
     }
 
@@ -122,6 +140,7 @@ impl Rule {
             Rule::OptionExplicitMissing | Rule::ResumeNextUnrestored | Rule::IntegerDeclared => {
                 None
             }
+            Rule::ActivecellUse | Rule::CopyPasteSpecial => Some(Host::Excel),
         }
     }
 
@@ -181,6 +200,8 @@ pub fn findings(source: &str, host: Option<Host>, rules: &[Rule]) -> Found {
     let mut findings: Vec<Finding> = option_explicit_missing(&statements).into_iter().collect();
     findings.extend(rules::resume_next_unrestored(&statements, &procedures));
     findings.extend(rules::integer_declared(&statements));
+    findings.extend(rules::activecell_use(&statements));
+    findings.extend(rules::copy_paste_special(&statements));
     findings.retain(|finding| run.contains(&finding.rule));
     // Stable, so findings on the same lines stay in the order of their rules.
     findings.sort_by_key(|finding| (finding.first_line, finding.last_line));

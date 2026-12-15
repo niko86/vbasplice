@@ -527,6 +527,8 @@ const LINT_HEADERS: &[&str] = &["MODULE", "FIRST LINE", "LAST LINE", "RULE", "FI
 #[derive(Serialize)]
 struct FindingList {
     findings: Vec<FindingRow>,
+    /// The ids of the rules wanted that were not run for want of the host.
+    rules_not_run: Vec<&'static str>,
 }
 
 /// One finding, as `lint --json` gives it.
@@ -544,6 +546,15 @@ struct FindingRow {
 /// With no rule named, every rule is wanted. `host` is the host the caller
 /// says, if it says one. A package with no VBA project has no findings,
 /// unless a module was named, which it then has not, as for `get`.
+///
+/// A rule wanted and not run for want of its host is named in the payload,
+/// and is a row after the findings' rows: under the columns of a finding,
+/// with its id where a finding's rule is, no module and no lines, and why it
+/// was not run where a finding's sentence is. It is a row and not a warning
+/// because it is part of what was asked: without it, no finding of the rule
+/// would read as a source with nothing to find. A package with no VBA
+/// project names none: no rule was left out for the host where there was no
+/// source to run one on.
 pub fn lint(
     opened: Opened,
     module: Option<&str>,
@@ -559,6 +570,8 @@ pub fn lint(
         (Opened::NoVbaProject, Some(name)) => return Err(no_vba_project(name)),
         (Opened::NoVbaProject, None) => Findings {
             findings: Vec::new(),
+            not_run: Vec::new(),
+            host: None,
             assumed_code_page: None,
         },
     };
@@ -584,9 +597,41 @@ pub fn lint(
                 row.message.to_owned(),
             ]
         })
+        // A rule not run has a host: it is why it was not run.
+        .chain(found.not_run.iter().filter_map(|rule| {
+            let about = rule.host()?;
+            Some(vec![
+                String::new(),
+                String::new(),
+                String::new(),
+                rule.id().to_owned(),
+                why_not_run(about, found.host),
+            ])
+        }))
         .collect();
-    let answer = Answer::rows(FindingList { findings: list }, LINT_HEADERS, rows)?;
+    let list = FindingList {
+        findings: list,
+        rules_not_run: found.not_run.iter().map(|rule| rule.id()).collect(),
+    };
+    let answer = Answer::rows(list, LINT_HEADERS, rows)?;
     Ok(warn_of_assumed(answer, found.assumed_code_page))
+}
+
+/// What the row of a rule not run says: that it is about the host `about`,
+/// and that `host`, the one the rules were run for, is another or is not
+/// known.
+fn why_not_run(about: Host, host: Option<Host>) -> String {
+    let (about, flag) = (about.name(), about.as_str());
+    match host {
+        Some(host) => format!(
+            "Not run: the rule is about {about}, and the host is {}.",
+            host.name()
+        ),
+        None => format!(
+            "Not run: the rule is about {about}, and nothing says the host is {about}; \
+             --host {flag} says it for a VBA project given on its own."
+        ),
+    }
 }
 
 /// Why a package with no VBA project has no module named `name`.

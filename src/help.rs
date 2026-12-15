@@ -122,6 +122,13 @@ WHAT LINT ANSWERS
   last_line   Its last line, counted the same way.
   rule        The rule's id, which never changes once released.
   message     One sentence, fixed for the rule. It never quotes the source.
+  rules_not_run
+              The ids of the rules wanted that were not run, because each is
+              about one host and nothing says the VBA project runs in it: a
+              package's main document says the host, and --host says it for
+              a VBA project given on its own. No finding of a rule named here
+              says nothing about the source. Without --json each is a row
+              after the findings, with its id, no module and no lines.
 "
     )
 }

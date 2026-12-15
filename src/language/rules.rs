@@ -2,6 +2,10 @@
 //!
 //! Each looks for keywords one after another in a statement's tokens, so the
 //! words inside a string, a comment or a `Rem` are never the pattern.
+//!
+//! The rules about Excel's object model are here too. Each still reads only
+//! the statement: whether it is run is decided at the layer's entry point,
+//! from the host the layer is told.
 
 use std::ops::Range;
 
@@ -69,5 +73,37 @@ pub(super) fn integer_declared(statements: &[Statement<'_>]) -> Vec<Finding> {
         .iter()
         .filter(|statement| statement.holds(&["As", "Integer"]) && !statement.holds(&["Declare"]))
         .map(|statement| finding(Rule::IntegerDeclared, statement))
+        .collect()
+}
+
+/// `activecell-use`: a statement that uses Excel's `ActiveCell`, the cell
+/// the cursor is on, so that what the statement does depends on where the
+/// user or an earlier `Select` left it.
+///
+/// The name is looked for as a whole identifier anywhere in the statement,
+/// alone or after a `.`, as in `Application.ActiveCell`. There is no
+/// expression parser, so a project that declares something of its own by
+/// this name is reported too. One finding for the statement, however often
+/// it uses the name.
+pub(super) fn activecell_use(statements: &[Statement<'_>]) -> Vec<Finding> {
+    statements
+        .iter()
+        .filter(|statement| statement.holds(&["ActiveCell"]))
+        .map(|statement| finding(Rule::ActivecellUse, statement))
+        .collect()
+}
+
+/// `copy-paste-special`: a statement that calls `.PasteSpecial`, of a range
+/// or of a sheet, which pastes what an earlier `Copy` put on the clipboard.
+///
+/// The name counts only as a member, after a `.`: inside a `With` block the
+/// object is not written and the `.` still is. `PasteSpecial` with no `.`
+/// before it is a procedure of the project's own. One finding for the
+/// statement.
+pub(super) fn copy_paste_special(statements: &[Statement<'_>]) -> Vec<Finding> {
+    statements
+        .iter()
+        .filter(|statement| statement.holds_member("PasteSpecial"))
+        .map(|statement| finding(Rule::CopyPasteSpecial, statement))
         .collect()
 }
