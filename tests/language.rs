@@ -10,12 +10,26 @@ use vbasplice::language::{self, Rule};
 /// The rule ids and their sentences, transcribed and not derived, as the
 /// exit-code table is pinned: an id is frozen once released, so a rename
 /// fails here.
-const RULES: [(&str, Rule, &str); 1] = [(
-    "option-explicit-missing",
-    Rule::OptionExplicitMissing,
-    "The module has code and no Option Explicit statement, so a misspelt variable name \
-     is a new variable.",
-)];
+const RULES: [(&str, Rule, &str); 3] = [
+    (
+        "option-explicit-missing",
+        Rule::OptionExplicitMissing,
+        "The module has code and no Option Explicit statement, so a misspelt variable name \
+         is a new variable.",
+    ),
+    (
+        "resume-next-unrestored",
+        Rule::ResumeNextUnrestored,
+        "No On Error GoTo 0 and no error handler follows this On Error Resume Next in its \
+         procedure, so every error after it is ignored to the procedure's end.",
+    ),
+    (
+        "integer-declared",
+        Rule::IntegerDeclared,
+        "The statement declares something As Integer, which overflows past 32,767; a Long \
+         holds any row number.",
+    ),
+];
 
 const MISSING: &str = "option-explicit-missing";
 
