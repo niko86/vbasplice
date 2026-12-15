@@ -8,7 +8,9 @@
 //! opened VBA project, or to a package's having none; [`modules`], which
 //! lists an opened project's modules and reads their sources; [`info`],
 //! which reports on an opened project as a whole; and [`fingerprint`], which
-//! hashes its modules and the project under scheme fp1 or fp2. [`replace()`]
+//! hashes its modules and the project under scheme fp1 or fp2. [`language`]
+//! reads a source as VBA and gives the findings of its rules, knowing only
+//! text, and [`lint`] puts a project's modules through it. [`replace()`]
 //! is the one write: new source in one module of a VBA project, given on its
 //! own or in an `.xlsm` or `.xlsb` package.
 //!
@@ -33,6 +35,8 @@ pub mod error;
 pub mod fingerprint;
 pub mod help;
 pub mod info;
+pub mod language;
+pub mod lint;
 pub mod modules;
 pub mod open;
 mod package;

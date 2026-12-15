@@ -103,6 +103,18 @@ WHAT PUT ANSWERS
               p-code, and the project cache (_VBA_PROJECT past its header and
               the __SRP_* streams), were there to drop. Both are false when
               nothing changed.
+
+WHAT LINT ANSWERS
+
+  findings    One member for each place a rule matched, by module in order
+              of name. A package with no VBA project has none.
+  module      The module the finding is in: its Unicode name, or its name if
+              it has none.
+  first_line  The first line of the place, counted from 1 in the source as get
+              prints it, Attribute lines included.
+  last_line   Its last line, counted the same way.
+  rule        The rule's id, which never changes once released.
+  message     One sentence, fixed for the rule. It never quotes the source.
 "
     )
 }

@@ -2,7 +2,7 @@
 
 Reads the VBA project inside an Office package (`xl/vbaProject.bin` in an `.xlsm`) without Excel and without Python.
 
-Early days: what the tool covers is being settled in the issues. So far it reads, and writes one module's source:
+Early days: what the tool covers is being settled in the issues. So far it reads, writes one module's source, and lists what a rule finds in the sources:
 
 - **`vbasplice modules FILE`** lists the modules of a package's VBA project, or of a VBA project given on its own, in the order the project gives them: name, Unicode name, stream, type (procedural, class, document or designer) and whether it carries p-code. A package with no VBA project lists none.
 - **`vbasplice info FILE`** reports on the VBA project as a whole: its name, code page and module count; the `_VBA_PROJECT` version, how many `__SRP_*` streams it holds and whether it carries p-code (a purged project carries none); whether it is locked for viewing and whether it has a password; which signature parts its package holds; and its references, by GUID and version. Reference paths are hidden unless `--paths` asks for them, because a path can name a user and a machine. A package with no VBA project answers `vba_project: null`.
@@ -14,6 +14,13 @@ Early days: what the tool covers is being settled in the issues. So far it reads
 
   - **`fp2`**, the default ([`docs/fingerprint-fp2.md`](docs/fingerprint-fp2.md)), drops a form's `Attribute VB_Base` line, whose two GUIDs Excel makes new at every save, and keeps every other `Attribute` line. A form's fingerprint, and its project's, then survive a save.
   - **`fp1`** ([`docs/fingerprint.md`](docs/fingerprint.md)) keeps every `Attribute` line, so a form's fingerprint changes at every save. Use `--scheme fp1` to compare with fingerprints taken before `fp2`.
+- **`vbasplice lint FILE [MODULE]`** lists findings: each is a place in a module's source where a rule matched, given as the module, its first and last line, the rule's id and one sentence. Lines count from 1 in the source as `get` prints it, `Attribute` lines included. The sentence is fixed for the rule and never quotes the source, so an answer carries nothing out of the package but module names and line numbers. Without `MODULE`, every module is read, in order of name; with it, that one, matched without regard to case. Nothing is written, and findings exit 0: an exit code still means only that the tool failed. A locked project is read like any other. If one module's source does not decode from the project's code page, the whole answer is refused. A package with no VBA project answers no findings.
+
+  There is one rule so far. Its id is frozen:
+
+  - **`option-explicit-missing`**: the module has code and no `Option Explicit` statement. `Attribute` lines, comments, blank lines, conditional compilation lines and the other `Option` statements are not code. The words inside a string or a comment are not the statement. The finding is on the line of the first statement that is not an `Attribute` line.
+
+  The source is read by vbasplice's own tokenizer, written from the lexical grammar of [MS-VBAL] section 3. `Rem` comments are not yet read as comments.
 
 ### Code page 0
 

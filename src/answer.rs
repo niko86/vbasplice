@@ -16,6 +16,7 @@ use crate::code_page::AssumedCodePage;
 use crate::error::{Error, Result};
 use crate::fingerprint::Scheme;
 use crate::help::Topic;
+use crate::lint::Findings;
 use crate::modules::Modules;
 use crate::open::Opened;
 use crate::replace::{Dropped, Replaced};
@@ -239,11 +240,7 @@ struct ModuleSource {
 /// decompressed bytes, untouched, which need not be UTF-8.
 pub fn get(opened: Opened, name: &str, raw: bool) -> Result<Answer> {
     let Opened::VbaProject(mut project) = opened else {
-        return Err(Error::not_found(format!(
-            "the package has no VBA project, so it has no module named {name}; give \
-             vbasplice the copy that holds the VBA project, such as the .xlsm rather \
-             than an .xlsx saved from it"
-        )));
+        return Err(no_vba_project(name));
     };
     let modules = project.modules()?;
     let module = modules.find(name)?;
@@ -471,6 +468,73 @@ pub fn fingerprint(opened: Opened, scheme: Scheme) -> Result<Answer> {
         .collect();
     let answer = Answer::rows(list, FINGERPRINT_HEADERS, rows)?;
     Ok(warn_of_assumed(answer, fingerprints.assumed_code_page))
+}
+
+/// The columns of `lint`: one row per finding.
+const LINT_HEADERS: &[&str] = &["MODULE", "FIRST LINE", "LAST LINE", "RULE", "FINDING"];
+
+/// The payload of `lint --json`.
+#[derive(Serialize)]
+struct FindingList {
+    findings: Vec<FindingRow>,
+}
+
+/// One finding, as `lint --json` gives it.
+#[derive(Serialize)]
+struct FindingRow {
+    module: String,
+    first_line: usize,
+    last_line: usize,
+    rule: &'static str,
+    message: &'static str,
+}
+
+/// What `lint` answers: the findings of the module named `module`, or of
+/// every module, in order of name. A package with no VBA project has none,
+/// unless a module was named, which it then has not, as for `get`.
+pub fn lint(opened: Opened, module: Option<&str>) -> Result<Answer> {
+    let found = match (opened, module) {
+        (Opened::VbaProject(mut project), _) => project.findings(module)?,
+        (Opened::NoVbaProject, Some(name)) => return Err(no_vba_project(name)),
+        (Opened::NoVbaProject, None) => Findings {
+            findings: Vec::new(),
+            assumed_code_page: None,
+        },
+    };
+    let list: Vec<FindingRow> = found
+        .findings
+        .into_iter()
+        .map(|found| FindingRow {
+            module: found.module,
+            first_line: found.finding.first_line,
+            last_line: found.finding.last_line,
+            rule: found.finding.rule.id(),
+            message: found.finding.rule.sentence(),
+        })
+        .collect();
+    let rows = list
+        .iter()
+        .map(|row| {
+            vec![
+                row.module.clone(),
+                row.first_line.to_string(),
+                row.last_line.to_string(),
+                row.rule.to_owned(),
+                row.message.to_owned(),
+            ]
+        })
+        .collect();
+    let answer = Answer::rows(FindingList { findings: list }, LINT_HEADERS, rows)?;
+    Ok(warn_of_assumed(answer, found.assumed_code_page))
+}
+
+/// Why a package with no VBA project has no module named `name`.
+fn no_vba_project(name: &str) -> Error {
+    Error::not_found(format!(
+        "the package has no VBA project, so it has no module named {name}; give \
+         vbasplice the copy that holds the VBA project, such as the .xlsm rather \
+         than an .xlsx saved from it"
+    ))
 }
 
 /// The columns of `put`.
