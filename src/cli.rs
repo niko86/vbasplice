@@ -153,6 +153,28 @@ pub enum Command {
         scheme: Scheme,
     },
 
+    /// List what is slow or fragile in a VBA project's sources: one finding
+    /// for each place a rule matched, by module, lines and rule. Nothing is
+    /// written, and findings exit 0.
+    ///
+    /// There is one rule so far, option-explicit-missing: a module that has
+    /// code and no Option Explicit statement. Lines count from 1 in the
+    /// source as get prints it, Attribute lines included. A locked project
+    /// is read like any other. If one module's source does not decode from
+    /// the project's code page, nothing is answered.
+    #[command(after_help = "Examples:\n  vbasplice lint Book1.xlsm\n  \
+                            vbasplice lint Book1.xlsm Module1 --json")]
+    Lint {
+        /// The package (.xlsm, .xlsb, .docm, .pptm) or VBA project to read.
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+
+        /// One module, by its name, without regard to case. Without it,
+        /// every module, in order of name.
+        #[arg(value_name = "MODULE")]
+        module: Option<String>,
+    },
+
     /// Print the version of vbasplice.
     #[command(after_help = "Example:\n  vbasplice version --json")]
     Version,

@@ -49,6 +49,9 @@ fn run(command: Command) -> vbasplice::Result<vbasplice::Answer> {
         Command::Fingerprint { file, scheme } => {
             answer::fingerprint(vbasplice::open(&read(&file)?)?, scheme)
         }
+        Command::Lint { file, module } => {
+            answer::lint(vbasplice::open(&read(&file)?)?, module.as_deref())
+        }
         Command::Put {
             file,
             module,

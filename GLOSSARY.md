@@ -1,6 +1,6 @@
 # vbasplice
 
-A command-line tool that reads the VBA project inside an Office package without Office. It exists so that a caller can see and fingerprint a package's macros without opening Excel, and replace a module's source without it.
+A command-line tool that reads the VBA project inside an Office package without Office. It exists so that a caller can see and fingerprint a package's macros without opening Excel, replace a module's source without it, and be told what is slow or fragile in that source.
 
 ## Language
 
@@ -87,6 +87,24 @@ _Avoid_: purge, splice, overwrite
 **Project cache**:
 The compiled state a VBA project holds beyond its modules' p-code: the `_VBA_PROJECT` stream past its header, and the `__SRP_*` streams.
 _Avoid_: performance cache, SRP
+
+### Judging a source
+
+**Procedure**:
+One `Sub`, `Function` or `Property` in a module, from its declaration to its `End`.
+_Avoid_: macro, routine, method
+
+**Host**:
+The Office application a VBA project runs in, such as Excel or Word. A package's main document says which; a VBA project given on its own does not.
+_Avoid_: application, app, target
+
+**Rule**:
+One named thing vbasplice looks for in a source, with an id that does not change. A rule is about the language, and holds in any host, or about one host's object model, and is run only on that host's packages.
+_Avoid_: check, inspection, lint
+
+**Finding**:
+One place in a source where a rule matched: the module, the lines and the rule. Lines are counted from 1 in the source as it is stored, `Attribute` lines included.
+_Avoid_: warning, violation, issue, diagnostic
 
 ### The contract
 
