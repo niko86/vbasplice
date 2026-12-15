@@ -18,11 +18,15 @@ Early days: what the tool covers is being settled in the issues. So far it reads
 
   `--rule ID` answers only that rule's findings, and is given again for each rule wanted; without it, every rule is run. An id there is no rule for is a usage error. `vbasplice help rules` lists every rule the binary has, one row a rule: its id, its host and what it looks for. A rule whose host is `language` is about the language, and holds in any host.
 
-  There is one rule so far. Its id is frozen:
+  There are three rules so far. Their ids are frozen:
 
   - **`option-explicit-missing`**: the module has code and no `Option Explicit` statement. `Attribute` lines, comments, blank lines, conditional compilation lines and the other `Option` statements are not code. The words inside a string or a comment are not the statement. The finding is on the line of the first statement that is not an `Attribute` line.
+  - **`resume-next-unrestored`**: an `On Error Resume Next` that no later statement of the same procedure undoes, so every error after it is ignored to the procedure's end. `On Error GoTo 0` undoes it, and so does `On Error GoTo` a label, which puts a handler in its place; `On Error GoTo -1` does not. One in another procedure undoes nothing. The finding is on the `Resume Next` statement.
+  - **`integer-declared`**: a statement that declares something `As Integer`: a variable, a parameter, a function's type, a constant or a member of a `Type`. One finding for the statement, however many of its declarations are. A `Declare` line is not reported, since its library fixes the width. A type suffix (`i%`) and `DefInt` are not looked for.
 
-  The source is read by vbasplice's own tokenizer, written from the lexical grammar of [MS-VBAL] section 3. `Rem` comments are not yet read as comments.
+  A rule reads statements, not lines: one split over lines with ` _` is one statement, and its finding gives its first and last line; a line that holds several joined by `:` is several. A procedure is a `Sub`, `Function` or `Property` from its declaration to its `End`, and a `Declare` line is not one. Conditional compilation is not evaluated: every branch of a `#If` is read as code. The words inside a string, a `'` comment or a `Rem` are never a rule's pattern.
+
+  The source is read by vbasplice's own tokenizer, written from the lexical grammar of [MS-VBAL] section 3.
 
 ### Code page 0
 

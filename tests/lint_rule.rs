@@ -62,6 +62,32 @@ fn the_layer_gives_only_the_findings_of_the_rules_wanted() {
     );
 }
 
+/// The same source holds a finding of each of three rules, on three lines:
+/// naming one leaves the other two out.
+#[test]
+fn a_rule_wanted_leaves_out_the_other_rules_findings_on_the_same_source() {
+    let of = |rules: &[Rule]| -> Vec<(&'static str, usize, usize)> {
+        language::findings_of(SOURCE, rules)
+            .iter()
+            .map(|finding| (finding.rule.id(), finding.first_line, finding.last_line))
+            .collect()
+    };
+
+    assert_eq!(of(&[Rule::IntegerDeclared]), [("integer-declared", 3, 3)]);
+    assert_eq!(
+        of(&[Rule::ResumeNextUnrestored]),
+        [("resume-next-unrestored", 4, 4)]
+    );
+    // Two named, in an order that is not the order of their lines.
+    assert_eq!(
+        of(&[Rule::ResumeNextUnrestored, Rule::OptionExplicitMissing]),
+        [
+            ("option-explicit-missing", 2, 2),
+            ("resume-next-unrestored", 4, 4)
+        ]
+    );
+}
+
 #[test]
 fn the_layer_gives_no_findings_where_no_rule_is_wanted() {
     assert_eq!(language::findings_of(SOURCE, &[]), []);
@@ -104,6 +130,23 @@ fn lint_with_a_rule_answers_only_that_rules_findings() {
     );
     assert_eq!(rendered.stderr, "");
     assert_eq!(rendered.exit, 0);
+}
+
+#[test]
+fn lint_with_one_rule_of_several_that_match_answers_that_rules_rows_alone() {
+    let rendered = lint_of(&example(), &[Rule::IntegerDeclared], TSV);
+
+    let rows: Vec<Vec<&str>> = text(&rendered)
+        .lines()
+        .map(|row| row.split('\t').take(4).collect())
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ["Module1", "3", "3", "integer-declared"],
+            ["Module3", "4", "4", "integer-declared"],
+        ]
+    );
 }
 
 #[test]
