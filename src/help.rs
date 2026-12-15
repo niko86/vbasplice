@@ -4,10 +4,11 @@
 //! `--help` says what a verb takes. These say what everything that comes back
 //! means. The exit-code table is built from [`ErrorCode::ALL`] rather than
 //! transcribed beside it, so adding a code changes the topic in the same
-//! commit.
+//! commit, and the rules are listed from [`Rule::ALL`] for the same reason.
 
 use crate::envelope::SCHEMA_VERSION;
 use crate::error::{EXIT_SUCCESS, ErrorCode};
+use crate::language::Rule;
 
 /// A subject the `help` verb can explain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,17 +18,20 @@ pub enum Topic {
     Json,
     /// The frozen exit-code table.
     ExitCodes,
+    /// Every rule `lint` has: its id, its host and what it looks for.
+    Rules,
 }
 
 impl Topic {
     /// Every topic, in the order they are offered.
-    pub const ALL: [Topic; 2] = [Topic::Json, Topic::ExitCodes];
+    pub const ALL: [Topic; 3] = [Topic::Json, Topic::ExitCodes, Topic::Rules];
 
     /// The topic as it is asked for on the command line.
     pub fn as_str(self) -> &'static str {
         match self {
             Topic::Json => "json",
             Topic::ExitCodes => "exit-codes",
+            Topic::Rules => "rules",
         }
     }
 
@@ -36,6 +40,7 @@ impl Topic {
         match self {
             Topic::Json => "The JSON envelope, and what may change about it",
             Topic::ExitCodes => "The frozen exit-code table",
+            Topic::Rules => "Every rule of lint: its id, its host and what it looks for",
         }
     }
 
@@ -45,11 +50,13 @@ impl Topic {
         Topic::ALL.into_iter().find(|topic| topic.as_str() == name)
     }
 
-    /// The whole of what the topic says.
+    /// The whole of what the topic says. The rules are facts, which `help`
+    /// answers as rows; this is the same rows as text.
     pub fn text(self) -> String {
         match self {
             Topic::Json => json(),
             Topic::ExitCodes => exit_codes(),
+            Topic::Rules => rules(),
         }
     }
 }
@@ -148,4 +155,21 @@ wrong.
 ",
         "—",
     )
+}
+
+/// One row a rule under the headers `help rules` has, built from the rules
+/// themselves. Nothing is said around the rows, so that the text carries
+/// what the rows carry and no more.
+fn rules() -> String {
+    let rows = Rule::ALL.map(|rule| [rule.id(), rule.host(), rule.looks_for()]);
+    let width = |column: usize, head: &str| {
+        rows.iter()
+            .map(|row| row[column].len())
+            .fold(head.len(), usize::max)
+    };
+    let (id, host) = (width(0, "RULE"), width(1, "HOST"));
+    std::iter::once(["RULE", "HOST", "LOOKS FOR"])
+        .chain(rows)
+        .map(|[a, b, c]| format!("{a:<id$}  {b:<host$}  {c}\n"))
+        .collect()
 }

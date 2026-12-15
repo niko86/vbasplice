@@ -14,13 +14,19 @@ Early days: what the tool covers is being settled in the issues. So far it reads
 
   - **`fp2`**, the default ([`docs/fingerprint-fp2.md`](docs/fingerprint-fp2.md)), drops a form's `Attribute VB_Base` line, whose two GUIDs Excel makes new at every save, and keeps every other `Attribute` line. A form's fingerprint, and its project's, then survive a save.
   - **`fp1`** ([`docs/fingerprint.md`](docs/fingerprint.md)) keeps every `Attribute` line, so a form's fingerprint changes at every save. Use `--scheme fp1` to compare with fingerprints taken before `fp2`.
-- **`vbasplice lint FILE [MODULE]`** lists findings: each is a place in a module's source where a rule matched, given as the module, its first and last line, the rule's id and one sentence. Lines count from 1 in the source as `get` prints it, `Attribute` lines included. The sentence is fixed for the rule and never quotes the source, so an answer carries nothing out of the package but module names and line numbers. Without `MODULE`, every module is read, in order of name; with it, that one, matched without regard to case. Nothing is written, and findings exit 0: an exit code still means only that the tool failed. A locked project is read like any other. If one module's source does not decode from the project's code page, the whole answer is refused. A package with no VBA project answers no findings.
+- **`vbasplice lint FILE [MODULE] [--rule ID]…`** lists findings: each is a place in a module's source where a rule matched, given as the module, its first and last line, the rule's id and one sentence. Lines count from 1 in the source as `get` prints it, `Attribute` lines included. The sentence is fixed for the rule and never quotes the source, so an answer carries nothing out of the package but module names and line numbers. Without `MODULE`, every module is read, in order of name; with it, that one, matched without regard to case. Nothing is written, and findings exit 0: an exit code still means only that the tool failed. A locked project is read like any other. If one module's source does not decode from the project's code page, the whole answer is refused. A package with no VBA project answers no findings.
 
-  There is one rule so far. Its id is frozen:
+  `--rule ID` answers only that rule's findings, and is given again for each rule wanted; without it, every rule is run. An id there is no rule for is a usage error. `vbasplice help rules` lists every rule the binary has, one row a rule: its id, its host and what it looks for. A rule whose host is `language` is about the language, and holds in any host.
+
+  There are three rules so far. Their ids are frozen:
 
   - **`option-explicit-missing`**: the module has code and no `Option Explicit` statement. `Attribute` lines, comments, blank lines, conditional compilation lines and the other `Option` statements are not code. The words inside a string or a comment are not the statement. The finding is on the line of the first statement that is not an `Attribute` line.
+  - **`resume-next-unrestored`**: an `On Error Resume Next` that no later statement of the same procedure undoes, so every error after it is ignored to the procedure's end. `On Error GoTo 0` undoes it, and so does `On Error GoTo` a label, which puts a handler in its place; `On Error GoTo -1` does not. One in another procedure undoes nothing. The finding is on the `Resume Next` statement.
+  - **`integer-declared`**: a statement that declares something `As Integer`: a variable, a parameter, a function's type, a constant or a member of a `Type`. One finding for the statement, however many of its declarations are. A `Declare` line is not reported, since its library fixes the width. A type suffix (`i%`) and `DefInt` are not looked for.
 
-  The source is read by vbasplice's own tokenizer, written from the lexical grammar of [MS-VBAL] section 3. `Rem` comments are not yet read as comments.
+  A rule reads statements, not lines: one split over lines with ` _` is one statement, and its finding gives its first and last line; a line that holds several joined by `:` is several. A procedure is a `Sub`, `Function` or `Property` from its declaration to its `End`, and a `Declare` line is not one. Conditional compilation is not evaluated: every branch of a `#If` is read as code. The words inside a string, a `'` comment or a `Rem` are never a rule's pattern.
+
+  The source is read by vbasplice's own tokenizer, written from the lexical grammar of [MS-VBAL] section 3.
 
 ### Code page 0
 
@@ -39,7 +45,7 @@ Every command speaks the same contract as xlsplice's.
 - **Warnings go to stderr** as `warning: ` and the message, with `--json` or without it, and do not change the exit code.
 - **A failure without `--json` says nothing on stdout** and writes `error: ` and the message to stderr.
 
-`vbasplice help json` and `vbasplice help exit-codes` say the same from the binary.
+`vbasplice help json` and `vbasplice help exit-codes` say the same from the binary. `vbasplice help rules` is the one topic that is rows and not prose: under `--json` it carries them as `rules`, each with `id`, `host` and `looks_for`, and as a table in `text`.
 
 ### Exit codes
 
