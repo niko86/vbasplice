@@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
 
 use support::fixture::{Module, Package, Project};
 use vbasplice::fingerprint::{self, Scheme};
-use vbasplice::language::{self, Rule};
+use vbasplice::language::{self, Host, Rule};
 use vbasplice::{Opened, open};
 
 /// The variable naming the directory the corpus lives in. Unset is a machine
@@ -204,7 +204,7 @@ fn survey(root: &Path, tokens: Tokenizer) -> Survey {
                 continue;
             }
             survey.with_code += usize::from(has_code(&source.text));
-            let found = language::findings(&source.text);
+            let found = language::findings(&source.text, Some(Host::Excel), &Rule::ALL).findings;
             for count in &mut survey.rules {
                 let its = found.iter().filter(|f| f.rule == count.rule).count();
                 count.findings += its;

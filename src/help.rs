@@ -161,7 +161,7 @@ wrong.
 /// themselves. Nothing is said around the rows, so that the text carries
 /// what the rows carry and no more.
 fn rules() -> String {
-    let rows = Rule::ALL.map(|rule| [rule.id(), rule.host(), rule.looks_for()]);
+    let rows = Rule::ALL.map(|rule| [rule.id(), rule.about(), rule.looks_for()]);
     let width = |column: usize, head: &str| {
         rows.iter()
             .map(|row| row[column].len())

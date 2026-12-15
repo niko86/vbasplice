@@ -7,7 +7,7 @@
 
 use crate::code_page::AssumedCodePage;
 use crate::error::{Error, Result};
-use crate::language::{self, Finding, Rule};
+use crate::language::{self, Finding, Host, Rule};
 use crate::open::VbaProject;
 
 /// What the rules found in a VBA project.
@@ -31,22 +31,24 @@ pub struct ModuleFinding {
 }
 
 impl VbaProject {
-    /// The findings of the module named `module`, matched as `get` matches
-    /// it, or of every module, in order of name, where none is named.
+    /// The findings of the rules in `rules` in the module named `module`,
+    /// matched as `get` matches it, or in every module, in order of name,
+    /// where none is named. `host` is the host the caller says the project
+    /// runs in, if it says one.
     ///
     /// A module whose source does not decode from the project's code page is
     /// refused, and with it the whole answer, as `fingerprint` refuses it:
     /// a rule cannot say what U+FFFD stood for, and findings for the modules
     /// that did decode would pass for the findings of them all. Only the
     /// sources asked for are read, so with one module named, another's
-    /// stops nothing.
-    pub fn findings(&mut self, module: Option<&str>) -> Result<Findings> {
-        self.findings_of(module, &Rule::ALL)
-    }
-
-    /// The same, of the rules in `rules` and of no other. A source that does
-    /// not decode is refused whichever rules are wanted.
-    pub fn findings_of(&mut self, module: Option<&str>, rules: &[Rule]) -> Result<Findings> {
+    /// stops nothing. A source that does not decode is refused whichever
+    /// rules are wanted.
+    pub fn findings(
+        &mut self,
+        module: Option<&str>,
+        host: Option<Host>,
+        rules: &[Rule],
+    ) -> Result<Findings> {
         let modules = self.modules()?;
         let mut wanted = match module {
             Some(name) => vec![modules.find(name)?],
@@ -66,12 +68,11 @@ impl VbaProject {
                      verb with --raw shows its bytes as they are stored"
                 )));
             }
-            findings.extend(language::findings_of(&source.text, rules).into_iter().map(
-                |finding| ModuleFinding {
-                    module: name.to_owned(),
-                    finding,
-                },
-            ));
+            let found = language::findings(&source.text, host, rules);
+            findings.extend(found.findings.into_iter().map(|finding| ModuleFinding {
+                module: name.to_owned(),
+                finding,
+            }));
         }
         Ok(Findings {
             findings,

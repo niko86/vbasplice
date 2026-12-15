@@ -11,7 +11,7 @@
 mod support;
 
 use support::fixture::{Module, Package, Project};
-use vbasplice::language::{self, Rule};
+use vbasplice::language::{self, Finding, Host, Rule};
 use vbasplice::{OutputMode, Rendered, TextStyle, answer, open, render};
 
 const TSV: OutputMode = OutputMode::Text(TextStyle::Tsv);
@@ -26,7 +26,12 @@ const SOURCE: &str = "Attribute VB_Name = \"Module1\"\r\nSub A()\r\n    Dim i As
                       On Error Resume Next\r\n    i = 1\r\nEnd Sub\r\n";
 
 fn lint_of(bytes: &[u8], rules: &[Rule], mode: OutputMode) -> Rendered {
-    render(answer::lint_of(open(bytes).unwrap(), None, rules), mode)
+    render(answer::lint(open(bytes).unwrap(), None, None, rules), mode)
+}
+
+/// The findings of `rules` in `source`, in Excel, where every rule is run.
+fn findings_of(source: &str, rules: &[Rule]) -> Vec<Finding> {
+    language::findings(source, Some(Host::Excel), rules).findings
 }
 
 fn text(rendered: &Rendered) -> &str {
@@ -51,7 +56,7 @@ fn example() -> Vec<u8> {
 
 #[test]
 fn the_layer_gives_only_the_findings_of_the_rules_wanted() {
-    let found = language::findings_of(SOURCE, &[Rule::OptionExplicitMissing]);
+    let found = findings_of(SOURCE, &[Rule::OptionExplicitMissing]);
 
     assert_eq!(
         found
@@ -67,7 +72,7 @@ fn the_layer_gives_only_the_findings_of_the_rules_wanted() {
 #[test]
 fn a_rule_wanted_leaves_out_the_other_rules_findings_on_the_same_source() {
     let of = |rules: &[Rule]| -> Vec<(&'static str, usize, usize)> {
-        language::findings_of(SOURCE, rules)
+        findings_of(SOURCE, rules)
             .iter()
             .map(|finding| (finding.rule.id(), finding.first_line, finding.last_line))
             .collect()
@@ -90,14 +95,14 @@ fn a_rule_wanted_leaves_out_the_other_rules_findings_on_the_same_source() {
 
 #[test]
 fn the_layer_gives_no_findings_where_no_rule_is_wanted() {
-    assert_eq!(language::findings_of(SOURCE, &[]), []);
+    assert_eq!(findings_of(SOURCE, &[]), []);
 }
 
 #[test]
 fn each_rule_wanted_alone_gives_its_own_findings_and_together_they_are_every_finding() {
     let mut one_by_one = Vec::new();
     for rule in Rule::ALL {
-        let found = language::findings_of(SOURCE, &[rule]);
+        let found = findings_of(SOURCE, &[rule]);
         assert!(
             found.iter().all(|finding| finding.rule == rule),
             "{}: {found:?}",
@@ -106,15 +111,15 @@ fn each_rule_wanted_alone_gives_its_own_findings_and_together_they_are_every_fin
         one_by_one.extend(found);
     }
 
-    let every = language::findings(SOURCE);
+    let every = findings_of(SOURCE, &Rule::ALL);
     assert_eq!(one_by_one.len(), every.len());
     for finding in &every {
         assert!(one_by_one.contains(finding), "{finding:?}");
     }
-    assert_eq!(language::findings_of(SOURCE, &Rule::ALL), every);
+    assert_eq!(findings_of(SOURCE, &Rule::ALL), every);
     // A rule wanted twice gives its findings once.
     let twice = [Rule::OptionExplicitMissing, Rule::OptionExplicitMissing];
-    assert_eq!(language::findings_of(SOURCE, &twice).len(), 1);
+    assert_eq!(findings_of(SOURCE, &twice).len(), 1);
 }
 
 #[test]
@@ -154,7 +159,10 @@ fn lint_with_no_rule_named_answers_what_lint_answers_without_the_flag() {
     let bytes = example();
 
     let named_none = lint_of(&bytes, &[], TSV);
-    let plain = render(answer::lint(open(&bytes).unwrap(), None), TSV);
+    let plain = render(
+        answer::lint(open(&bytes).unwrap(), None, None, &Rule::ALL),
+        TSV,
+    );
 
     assert_eq!(named_none, plain);
     assert!(text(&plain).contains("option-explicit-missing"));

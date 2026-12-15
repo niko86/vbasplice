@@ -1,4 +1,5 @@
-//! VBA read as a language: a source as text in, findings out.
+//! VBA read as a language: a source as text, its host and the rules wanted
+//! in, findings out.
 //!
 //! This layer knows only text (ADR-0004). It never sees a package, a VBA
 //! project or a stream, and it names nothing outside itself and `std`, which
@@ -10,6 +11,48 @@ mod statements;
 mod tokens;
 
 use self::statements::Statement;
+
+/// The Office application a VBA project runs in. The layer is told it, as a
+/// value of its own, by whoever knows where the source came from: nothing in
+/// a source says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Host {
+    /// Excel.
+    Excel,
+    /// Word.
+    Word,
+    /// PowerPoint.
+    PowerPoint,
+}
+
+impl Host {
+    /// Every host the layer can be told.
+    pub const ALL: [Host; 3] = [Host::Excel, Host::Word, Host::PowerPoint];
+
+    /// The host as it is written on a command line and in a list of the
+    /// rules.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Host::Excel => "excel",
+            Host::Word => "word",
+            Host::PowerPoint => "powerpoint",
+        }
+    }
+
+    /// The application's name, for a sentence.
+    pub fn name(self) -> &'static str {
+        match self {
+            Host::Excel => "Excel",
+            Host::Word => "Word",
+            Host::PowerPoint => "PowerPoint",
+        }
+    }
+
+    /// The host written `name`, or `None` for a name no host has.
+    pub fn named(name: &str) -> Option<Host> {
+        Host::ALL.into_iter().find(|host| host.as_str() == name)
+    }
+}
 
 /// One named thing looked for in a source, with an id that does not change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -71,14 +114,21 @@ impl Rule {
         }
     }
 
-    /// What the rule is about, as a list of the rules names it: `language`
-    /// for a rule about the language, which holds in any host.
-    pub fn host(self) -> &'static str {
+    /// The host whose object model the rule is about, which is the only host
+    /// it is run in, or `None` for a rule about the language, which holds in
+    /// any host.
+    pub fn host(self) -> Option<Host> {
         match self {
             Rule::OptionExplicitMissing | Rule::ResumeNextUnrestored | Rule::IntegerDeclared => {
-                "language"
+                None
             }
         }
+    }
+
+    /// What the rule is about, as a list of the rules names it: `language`,
+    /// or its host.
+    pub fn about(self) -> &'static str {
+        self.host().map_or("language", Host::as_str)
     }
 
     /// The rule with the id `id`, or `None` for an id no rule has. An id is
@@ -100,26 +150,41 @@ pub struct Finding {
     pub last_line: usize,
 }
 
-/// The findings of the rules in `rules`, and of no other, in `source`, a
-/// module's source as text, in the order `findings` gives them. Where no
-/// rule is wanted there are none.
-pub fn findings_of(source: &str, rules: &[Rule]) -> Vec<Finding> {
-    let mut found = findings(source);
-    found.retain(|finding| rules.contains(&finding.rule));
-    found
+/// What the rules found in one source, and which of them were not run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    /// The findings, in order of the line each starts on.
+    pub findings: Vec<Finding>,
+    /// The rules wanted that were not run for want of their host, in the
+    /// order of [`Rule::ALL`]: each is about one host's object model, and
+    /// `host` was another or none. That a rule found nothing says nothing
+    /// where the rule is listed here.
+    pub not_run: Vec<Rule>,
 }
 
-/// The findings of every rule in `source`, a module's source as text, in
-/// order of the line each starts on.
-pub fn findings(source: &str) -> Vec<Finding> {
+/// The layer's entry point: the findings in `source`, a module's source as
+/// text, of the rules in `rules` and of no other, where the source runs in
+/// `host`, or in no host that is known.
+///
+/// A rule about the language is run whatever the host. A rule about a host's
+/// object model is run only where `host` is that host, and is otherwise
+/// given back as not run: the same word names another thing in another host
+/// (ADR-0004). Where no rule is wanted there are no findings and no rule not
+/// run.
+pub fn findings(source: &str, host: Option<Host>, rules: &[Rule]) -> Found {
+    let (run, not_run): (Vec<Rule>, Vec<Rule>) = Rule::ALL
+        .into_iter()
+        .filter(|rule| rules.contains(rule))
+        .partition(|rule| rule.host().is_none_or(|its| Some(its) == host));
     let statements = statements::read(&tokens::tokenize(source));
     let procedures = statements::procedures(&statements);
     let mut findings: Vec<Finding> = option_explicit_missing(&statements).into_iter().collect();
     findings.extend(rules::resume_next_unrestored(&statements, &procedures));
     findings.extend(rules::integer_declared(&statements));
+    findings.retain(|finding| run.contains(&finding.rule));
     // Stable, so findings on the same lines stay in the order of their rules.
     findings.sort_by_key(|finding| (finding.first_line, finding.last_line));
-    findings
+    Found { findings, not_run }
 }
 
 /// `option-explicit-missing`: the module has code and no `Option Explicit`

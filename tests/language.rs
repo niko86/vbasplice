@@ -5,7 +5,7 @@
 //! tokens must concatenate back to it byte for byte. What kind a token is,
 //! and how statements are formed, are free to change and asserted nowhere.
 
-use vbasplice::language::{self, Rule};
+use vbasplice::language::{self, Host, Rule};
 
 /// The rule ids and their sentences, transcribed and not derived, as the
 /// exit-code table is pinned: an id is frozen once released, so a rename
@@ -47,7 +47,8 @@ fn findings(source: &str) -> Vec<(&'static str, usize, usize)> {
             .all(|token| !token.is_empty()),
         "no token is empty"
     );
-    language::findings(source)
+    language::findings(source, Some(Host::Excel), &Rule::ALL)
+        .findings
         .into_iter()
         .map(|finding| (finding.rule.id(), finding.first_line, finding.last_line))
         .collect()

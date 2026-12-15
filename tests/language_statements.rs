@@ -6,7 +6,7 @@
 //! tokens, which must concatenate back to it. How statements are formed and
 //! procedures found is asserted nowhere: only what a caller is told.
 
-use vbasplice::language;
+use vbasplice::language::{self, Host, Rule};
 
 const MISSING: &str = "option-explicit-missing";
 const RESUME: &str = "resume-next-unrestored";
@@ -20,7 +20,8 @@ fn findings(source: &str) -> Vec<(&'static str, usize, usize)> {
         source,
         "the tokens must concatenate back to the source"
     );
-    language::findings(source)
+    language::findings(source, Some(Host::Excel), &Rule::ALL)
+        .findings
         .into_iter()
         .map(|finding| (finding.rule.id(), finding.first_line, finding.last_line))
         .collect()

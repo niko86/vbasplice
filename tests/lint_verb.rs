@@ -7,6 +7,7 @@
 mod support;
 
 use support::fixture::{Module, Package, Project};
+use vbasplice::language::Host;
 use vbasplice::{ErrorCode, JsonStyle, OutputMode, Rendered, TextStyle, answer, open, render};
 
 const JSON: OutputMode = OutputMode::Json(JsonStyle::Compact);
@@ -18,7 +19,10 @@ const SENTENCE: &str = "The module has code and no Option Explicit statement, so
                         variable name is a new variable.";
 
 fn lint(bytes: &[u8], module: Option<&str>, mode: OutputMode) -> Rendered {
-    render(answer::lint(open(bytes).unwrap(), module), mode)
+    render(
+        answer::lint(open(bytes).unwrap(), module, Some(Host::Excel), &[]),
+        mode,
+    )
 }
 
 fn json(rendered: &Rendered) -> serde_json::Value {

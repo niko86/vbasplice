@@ -16,7 +16,7 @@ use crate::code_page::AssumedCodePage;
 use crate::error::{Error, Result};
 use crate::fingerprint::Scheme;
 use crate::help::Topic;
-use crate::language::Rule;
+use crate::language::{Host, Rule};
 use crate::lint::Findings;
 use crate::modules::Modules;
 use crate::open::Opened;
@@ -172,7 +172,7 @@ pub fn topic(topic: Topic) -> Result<Answer> {
     if topic == Topic::Rules {
         let rules = Rule::ALL.map(|rule| RuleRow {
             id: rule.id(),
-            host: rule.host(),
+            host: rule.about(),
             looks_for: rule.looks_for(),
         });
         let rows = rules
@@ -540,21 +540,22 @@ struct FindingRow {
 }
 
 /// What `lint` answers: the findings of the module named `module`, or of
-/// every module, in order of name. A package with no VBA project has none,
+/// every module, in order of name, of the rules in `rules` and of no other.
+/// With no rule named, every rule is wanted. `host` is the host the caller
+/// says, if it says one. A package with no VBA project has no findings,
 /// unless a module was named, which it then has not, as for `get`.
-pub fn lint(opened: Opened, module: Option<&str>) -> Result<Answer> {
-    lint_of(opened, module, &[])
-}
-
-/// What `lint` answers with `--rule`: the same, of the rules in `rules` and
-/// of no other. With no rule named, every rule is run.
-pub fn lint_of(opened: Opened, module: Option<&str>, rules: &[Rule]) -> Result<Answer> {
+pub fn lint(
+    opened: Opened,
+    module: Option<&str>,
+    host: Option<Host>,
+    rules: &[Rule],
+) -> Result<Answer> {
     let rules = match rules.is_empty() {
         true => &Rule::ALL[..],
         false => rules,
     };
     let found = match (opened, module) {
-        (Opened::VbaProject(mut project), _) => project.findings_of(module, rules)?,
+        (Opened::VbaProject(mut project), _) => project.findings(module, host, rules)?,
         (Opened::NoVbaProject, Some(name)) => return Err(no_vba_project(name)),
         (Opened::NoVbaProject, None) => Findings {
             findings: Vec::new(),
