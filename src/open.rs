@@ -14,6 +14,7 @@ use std::io::{Cursor, ErrorKind, Read, Write};
 use cfb::CompoundFile;
 
 use crate::error::{Error, ErrorCode, RESAVE, Result};
+use crate::language::Host;
 use crate::package;
 
 /// The first four bytes of a zip container's first local file header, and so
@@ -60,6 +61,7 @@ pub struct VbaProject {
     file: CompoundFile<Cursor<Vec<u8>>>,
     part: Option<String>,
     signatures: Option<Signatures>,
+    host: Option<Host>,
 }
 
 impl VbaProject {
@@ -67,6 +69,13 @@ impl VbaProject {
     /// given on its own.
     pub fn part(&self) -> Option<&str> {
         self.part.as_deref()
+    }
+
+    /// The host the package's main document says the VBA project runs in, or
+    /// `None` where it says none vbasplice knows, and for a VBA project
+    /// given on its own, which has no main document.
+    pub fn host(&self) -> Option<Host> {
+        self.host
     }
 
     /// Which signature parts the package's VBA project part reaches, or
@@ -172,6 +181,7 @@ impl fmt::Debug for VbaProject {
         f.debug_struct("VbaProject")
             .field("part", &self.part)
             .field("signatures", &self.signatures)
+            .field("host", &self.host)
             .finish_non_exhaustive()
     }
 }
@@ -196,6 +206,7 @@ pub fn open(bytes: &[u8]) -> Result<Opened> {
             file,
             part: Some(part),
             signatures: Some(found.signatures),
+            host: found.host,
         }));
     }
     if bytes.starts_with(&COMPOUND_FILE_SIGNATURE) {
@@ -207,6 +218,7 @@ pub fn open(bytes: &[u8]) -> Result<Opened> {
             file,
             part: None,
             signatures: None,
+            host: None,
         }));
     }
     Err(Error::unreadable(

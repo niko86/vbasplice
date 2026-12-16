@@ -20,6 +20,7 @@ use roxmltree::Document;
 use zip::ZipArchive;
 
 use crate::error::{Error, RESAVE, Result};
+use crate::language::Host;
 use crate::open::Signatures;
 
 /// The relationship types of the package's main document: transitional, as
@@ -57,6 +58,8 @@ pub(crate) struct VbaProjectPart {
     pub bytes: Vec<u8>,
     /// Which signature parts its relationships reach.
     pub signatures: Signatures,
+    /// The host the package's main document says, if it says one.
+    pub host: Option<Host>,
 }
 
 /// The package's VBA project, if it has one.
@@ -74,11 +77,58 @@ pub(crate) fn vba_project(bytes: &[u8]) -> Result<Option<VbaProjectPart>> {
     };
     let bytes = package.read(&stored)?;
     let signatures = package.signatures(&stored)?;
+    // Content types that cannot be read say no host, and stop nothing: the
+    // VBA project is reached by relationships alone, and every verb read a
+    // package like that before the host was asked for.
+    let host = package
+        .content_type(&document)
+        .ok()
+        .flatten()
+        .and_then(|kind| host(&kind));
     Ok(Some(VbaProjectPart {
         name: stored,
         bytes,
         signatures,
+        host,
     }))
+}
+
+/// The content types of a main document, by how each begins, and the host
+/// whose they are. The first of each pair is the family a package with
+/// macros is of ([MS-OFFMACRO2] 2.1.1.1, 2.2.1.4, 2.3.1.1, and an `.xlsb`'s
+/// and an add-in's, which begin the same): a workbook, a template or an
+/// add-in alike. The second is the family of a package without macros
+/// (ISO/IEC 29500-1), which can still be the host's.
+const HOSTS: [(&str, Host); 6] = [
+    ("application/vnd.ms-excel.", Host::Excel),
+    (
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.",
+        Host::Excel,
+    ),
+    ("application/vnd.ms-word.", Host::Word),
+    (
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.",
+        Host::Word,
+    ),
+    ("application/vnd.ms-powerpoint.", Host::PowerPoint),
+    (
+        "application/vnd.openxmlformats-officedocument.presentationml.",
+        Host::PowerPoint,
+    ),
+];
+
+/// The host a main document of the content type `kind` is of, or `None` for
+/// a content type of no host vbasplice knows. A content type is compared
+/// without regard to ASCII case, as the Open Packaging Conventions compare
+/// them.
+fn host(kind: &str) -> Option<Host> {
+    HOSTS
+        .iter()
+        .find(|(family, _)| {
+            kind.get(..family.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(family))
+        })
+        .map(|&(_, host)| host)
 }
 
 /// The content types of the main documents a write goes into: an `.xlsm`'s
@@ -373,6 +423,57 @@ fn resolve(owner: &str, target: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_main_documents_content_type_says_the_host() {
+        for (kind, said) in [
+            (
+                "application/vnd.ms-excel.sheet.macroEnabled.main+xml",
+                Some(Host::Excel),
+            ),
+            (
+                "application/vnd.ms-excel.sheet.binary.macroEnabled.main",
+                Some(Host::Excel),
+            ),
+            (
+                "application/vnd.ms-excel.template.macroEnabled.main+xml",
+                Some(Host::Excel),
+            ),
+            (
+                "application/vnd.ms-excel.addin.macroEnabled.main+xml",
+                Some(Host::Excel),
+            ),
+            (
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
+                Some(Host::Excel),
+            ),
+            (
+                "APPLICATION/VND.MS-EXCEL.SHEET.MACROENABLED.MAIN+XML",
+                Some(Host::Excel),
+            ),
+            (
+                "application/vnd.ms-word.document.macroEnabled.main+xml",
+                Some(Host::Word),
+            ),
+            (
+                "application/vnd.ms-word.template.macroEnabledTemplate.main+xml",
+                Some(Host::Word),
+            ),
+            (
+                "application/vnd.ms-powerpoint.slideshow.macroEnabled.main+xml",
+                Some(Host::PowerPoint),
+            ),
+            (
+                "application/vnd.ms-visio.drawing.macroEnabled.main+xml",
+                None,
+            ),
+            ("application/vnd.ms-excel", None),
+            ("application/xml", None),
+            ("", None),
+        ] {
+            assert_eq!(host(kind), said, "{kind}");
+        }
+    }
 
     #[test]
     fn a_parts_relationships_sit_in_rels_beside_it() {

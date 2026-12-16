@@ -53,7 +53,13 @@ fn run(command: Command) -> vbasplice::Result<vbasplice::Answer> {
             file,
             module,
             rules,
-        } => answer::lint_of(vbasplice::open(&read(&file)?)?, module.as_deref(), &rules),
+            host,
+        } => answer::lint(
+            vbasplice::open(&read(&file)?)?,
+            module.as_deref(),
+            host,
+            &rules,
+        ),
         Command::Put {
             file,
             module,

@@ -8,7 +8,7 @@ use clap::{Parser, Subcommand};
 
 use vbasplice::fingerprint::Scheme;
 use vbasplice::help::Topic;
-use vbasplice::language::Rule;
+use vbasplice::language::{Host, Rule};
 
 /// Reads the VBA project inside an Office package.
 #[derive(Debug, Parser)]
@@ -158,14 +158,23 @@ pub enum Command {
     /// for each place a rule matched, by module, lines and rule. Nothing is
     /// written, and findings exit 0.
     ///
-    /// There are three rules so far, and `vbasplice help rules` lists them
+    /// There are five rules so far, and `vbasplice help rules` lists them
     /// with what each looks for. Lines count from 1 in the source as get
     /// prints it, Attribute lines included. A locked project is read like
     /// any other. If one module's source does not decode from the project's
     /// code page, nothing is answered.
+    ///
+    /// A rule is about the language, and is run in any host, or about
+    /// Excel, and is run only where the host is Excel. A package's main
+    /// document says its host, so a Word or PowerPoint package gets the
+    /// rules about the language alone, and so does a VBA project given on
+    /// its own, which has no main document, unless --host says its host.
+    /// The rules not run for want of the host are named: under --json in
+    /// rules_not_run, and otherwise each as a row after the findings.
     #[command(after_help = "Examples:\n  vbasplice lint Book1.xlsm\n  \
                             vbasplice lint Book1.xlsm Module1 --json\n  \
-                            vbasplice lint Book1.xlsm --rule option-explicit-missing")]
+                            vbasplice lint Book1.xlsm --rule option-explicit-missing\n  \
+                            vbasplice lint vbaProject.bin --host excel")]
     Lint {
         /// The package (.xlsm, .xlsb, .docm, .pptm) or VBA project to read.
         #[arg(value_name = "FILE")]
@@ -180,6 +189,13 @@ pub enum Command {
         /// each rule wanted. Without it, every rule is run.
         #[arg(long = "rule", value_name = "ID", value_parser = rule())]
         rules: Vec<Rule>,
+
+        /// The host of a VBA project given on its own, which has no main
+        /// document to say it: with it, the rules about that host are run.
+        /// A package says its own host, and one that says another is a
+        /// usage error.
+        #[arg(long, value_name = "HOST", value_parser = host())]
+        host: Option<Host>,
     },
 
     /// Print the version of vbasplice.
@@ -213,6 +229,19 @@ fn rule() -> impl TypedValueParser<Value = Rule> {
         Rule::ALL.map(|rule| PossibleValue::new(rule.id()).help(rule.looks_for())),
     )
     .map(|id| Rule::named(&id).expect("clap offers only the ids it was given"))
+}
+
+/// What `--host` accepts: the hosts some rule is about, since saying any
+/// other would run no rule more.
+fn host() -> impl TypedValueParser<Value = Host> {
+    let mut hosts: Vec<Host> = Rule::ALL.into_iter().filter_map(Rule::host).collect();
+    hosts.dedup();
+    PossibleValuesParser::new(
+        hosts
+            .into_iter()
+            .map(|host| PossibleValue::new(host.as_str())),
+    )
+    .map(|name| Host::named(&name).expect("clap offers only the names it was given"))
 }
 
 /// Whether `--json` appears in `argv` as a flag.

@@ -7,6 +7,7 @@
 mod support;
 
 use support::fixture::{Module, Package, Project};
+use vbasplice::language::Host;
 use vbasplice::{ErrorCode, JsonStyle, OutputMode, Rendered, TextStyle, answer, open, render};
 
 const JSON: OutputMode = OutputMode::Json(JsonStyle::Compact);
@@ -18,7 +19,10 @@ const SENTENCE: &str = "The module has code and no Option Explicit statement, so
                         variable name is a new variable.";
 
 fn lint(bytes: &[u8], module: Option<&str>, mode: OutputMode) -> Rendered {
-    render(answer::lint(open(bytes).unwrap(), module), mode)
+    render(
+        answer::lint(open(bytes).unwrap(), module, Some(Host::Excel), &[]),
+        mode,
+    )
 }
 
 fn json(rendered: &Rendered) -> serde_json::Value {
@@ -74,6 +78,7 @@ fn lint_under_json_gives_the_findings_of_every_module_in_order_of_name() {
                     "message": SENTENCE,
                 },
             ],
+            "rules_not_run": [],
         })
     );
     assert_eq!(rendered.stderr, "");
@@ -150,7 +155,12 @@ fn a_package_with_no_vba_project_answers_no_findings() {
     let rendered = lint(&bytes, None, JSON);
     assert_eq!(
         json(&rendered),
-        serde_json::json!({"ok": true, "schema_version": 1, "findings": []})
+        serde_json::json!({
+            "ok": true,
+            "schema_version": 1,
+            "findings": [],
+            "rules_not_run": [],
+        })
     );
     assert_eq!(rendered.exit, 0);
 

@@ -4,9 +4,11 @@
 //! The corpus is a directory of real packages, vendor material, kept outside
 //! this repository in the directory [`DIRECTORY`] names. This survey walks
 //! every package under it, at any depth and in any layout, reads every
-//! module's source, and runs every rule on it. A module that many packages
-//! hold is counted once: two modules are the same one where their fp2
-//! fingerprints are, which is their name, their type and their source.
+//! module's source, and runs every rule on it that its package's host lets
+//! run: a rule about Excel is run on the modules of the packages whose main
+//! document says Excel. A module that many packages hold is counted once:
+//! two modules are the same one where their fp2 fingerprints are, which is
+//! their name, their type and their source.
 //!
 //! It fails on one thing: a source whose tokens do not concatenate back to
 //! it byte for byte, which is what a later rewrite stands on (ADR-0005). A
@@ -33,9 +35,9 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use support::fixture::{Module, Package, Project};
+use support::fixture::{Host as Kind, Module, Package, Project};
 use vbasplice::fingerprint::{self, Scheme};
-use vbasplice::language::{self, Rule};
+use vbasplice::language::{self, Host, Rule};
 use vbasplice::{Opened, open};
 
 /// The variable naming the directory the corpus lives in. Unset is a machine
@@ -105,6 +107,9 @@ struct Survey {
     unread: usize,
     /// The distinct modules with code, as [`has_code`] says.
     with_code: usize,
+    /// The distinct modules that a package whose host is Excel holds: those
+    /// the rules about Excel are run on.
+    in_excel: usize,
     /// Each rule of `Rule::ALL`, in that order.
     rules: Vec<Count>,
     /// The distinct modules whose tokens do not concatenate back to their
@@ -146,8 +151,8 @@ impl Survey {
     }
 }
 
-/// Read every package under `root`, and run every rule on every distinct
-/// module, cutting each source into tokens with `tokens`.
+/// Read every package under `root`, and run every rule its host lets run on
+/// every distinct module, cutting each source into tokens with `tokens`.
 ///
 /// Nothing is written, and nothing it records names a path or a module.
 fn survey(root: &Path, tokens: Tokenizer) -> Survey {
@@ -169,6 +174,8 @@ fn survey(root: &Path, tokens: Tokenizer) -> Survey {
     // The fp2 fingerprints seen, and the sources seen that do not decode.
     let mut fingerprinted = BTreeSet::new();
     let mut undecoded = BTreeSet::new();
+    // The fp2 fingerprints seen in a package of each host.
+    let mut hosted = BTreeSet::new();
     for (package, path) in found.iter().enumerate() {
         let opened = std::fs::read(path).map(|bytes| open(&bytes));
         let mut project = match opened {
@@ -184,6 +191,9 @@ fn survey(root: &Path, tokens: Tokenizer) -> Survey {
             continue;
         };
         survey.with_project += 1;
+        // The host the package's main document says: a rule about Excel is
+        // run on the modules of an Excel package, and on no other's.
+        let host = project.host();
         // By the bytes of their names, as `fingerprint` orders them.
         let mut ordered: Vec<_> = modules.iter().collect();
         ordered.sort_by_key(|module| module.display_name().as_bytes());
@@ -200,16 +210,30 @@ fn survey(root: &Path, tokens: Tokenizer) -> Survey {
                 continue;
             }
             let fingerprint = fingerprint::module(Scheme::Fp2, name, module_type, &source.text);
-            if !fingerprinted.insert(*fingerprint.as_bytes()) {
+            let new = fingerprinted.insert(*fingerprint.as_bytes());
+            // A rule about a host is run only on that host's packages, so a
+            // module is counted for it in the first package of that host to
+            // hold it, which need not be the first package to hold it.
+            let first_in_host =
+                host.is_some_and(|host| hosted.insert((*fingerprint.as_bytes(), host.as_str())));
+            if !new && !first_in_host {
+                continue;
+            }
+            survey.in_excel += usize::from(first_in_host && host == Some(Host::Excel));
+            let found = language::findings(&source.text, host, &Rule::ALL).findings;
+            for count in &mut survey.rules {
+                let counted = match count.rule.host() {
+                    None => new,
+                    Some(its) => first_in_host && host == Some(its),
+                };
+                let its = found.iter().filter(|f| f.rule == count.rule).count();
+                count.findings += usize::from(counted) * its;
+                count.modules += usize::from(counted && its > 0);
+            }
+            if !new {
                 continue;
             }
             survey.with_code += usize::from(has_code(&source.text));
-            let found = language::findings(&source.text);
-            for count in &mut survey.rules {
-                let its = found.iter().filter(|f| f.rule == count.rule).count();
-                count.findings += its;
-                count.modules += usize::from(its > 0);
-            }
             let rejoined = tokens(&source.text).concat();
             if rejoined != source.text {
                 let agree = rejoined
@@ -325,6 +349,8 @@ fn report(survey: &Survey) -> String {
          sources could not be read\n\
          {} of the {} distinct modules have code: a line that is not blank, a comment, \
          an Attribute line or an Option statement\n\
+         {} of the {} distinct modules are in a package whose host is Excel, where the \
+         rules about Excel are run\n\
          findings over the distinct modules, by rule:\n  {:<28} {:>8} {:>16}",
         survey.packages,
         survey.with_project,
@@ -335,6 +361,8 @@ fn report(survey: &Survey) -> String {
         survey.undecoded,
         survey.unread,
         survey.with_code,
+        survey.distinct,
+        survey.in_excel,
         survey.distinct,
         "rule",
         "findings",
@@ -524,6 +552,53 @@ fn what_is_not_a_package_is_passed_over_and_what_cannot_be_read_is_counted_and_f
     assert_eq!(survey.with_code, 2);
     assert_eq!(survey.rule(MISSING), Some((1, 1)));
     assert_eq!(verdict(&survey), Ok(()));
+}
+
+/// A module that uses `ActiveCell`, under an `Option Explicit`.
+fn avocet() -> Module {
+    Module::procedural("Avocet").source(
+        "Attribute VB_Name = \"Avocet\"\r\nOption Explicit\r\nSub A()\r\n    \
+         ActiveCell.Value = 1\r\nEnd Sub\r\n",
+    )
+}
+
+/// A module that calls `.PasteSpecial`, under an `Option Explicit`.
+fn dotterel() -> Module {
+    Module::procedural("Dotterel").source(
+        "Attribute VB_Name = \"Dotterel\"\r\nOption Explicit\r\nSub A()\r\n    \
+         Selection.PasteSpecial\r\nEnd Sub\r\n",
+    )
+}
+
+#[test]
+fn a_rule_about_excel_is_counted_over_the_modules_an_excel_package_holds() {
+    let word = Package::new(Project::new().module(avocet()).module(dotterel()).build())
+        .host(Kind::Docm)
+        .build();
+    let excel = Package::new(Project::new().module(avocet()).module(heron()).build()).build();
+    let directory = FixtureDirectory::new("hosts");
+    // The Word package is walked first, so each of its modules is new there.
+    directory.put("A.docm", &word).put("B.xlsm", &excel);
+
+    let survey = survey(&directory.0, language::tokens);
+
+    assert_eq!((survey.packages, survey.with_project), (2, 2));
+    assert_eq!((survey.held, survey.distinct), (4, 3));
+    // Avocet and Heron: Dotterel is in no Excel package.
+    assert_eq!(survey.in_excel, 2);
+    // Avocet, found where an Excel package holds it, though a Word package
+    // held it first.
+    assert_eq!(survey.rule("activecell-use"), Some((1, 1)));
+    // Dotterel calls it, and the rule is not run on a Word package's module.
+    assert_eq!(survey.rule("copy-paste-special"), Some((0, 0)));
+    assert_eq!(survey.rule(MISSING), Some((0, 0)));
+    assert!(
+        report(&survey).lines().any(|line| line
+            == "2 of the 3 distinct modules are in a package whose host is Excel, where \
+                the rules about Excel are run"),
+        "{}",
+        report(&survey)
+    );
 }
 
 /// A tokenizer that loses everything from an `Option Explicit` on.
