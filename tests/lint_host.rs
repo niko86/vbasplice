@@ -135,18 +135,23 @@ fn an_excel_package_in_a_pipe_is_one_row_per_finding_and_no_other_row() {
 }
 
 #[test]
-fn a_word_or_powerpoint_package_gets_only_the_language_rules_and_names_the_two_not_run() {
+fn a_word_or_powerpoint_package_gets_only_the_language_rules_and_names_those_not_run() {
     for kind in [Kind::Docm, Kind::Pptm] {
         let rendered = lint(&package(kind), None, &[], JSON);
 
         assert_eq!(
             json(&rendered),
             serde_json::json!({
-                "ok": true,
-                "schema_version": 1,
-                "findings": in_any_host(),
-                "rules_not_run": ["activecell-use", "copy-paste-special"],
-            }),
+                           "ok": true,
+                           "schema_version": 1,
+                           "findings": in_any_host(),
+                           "rules_not_run": ["select-then-selection", "activate-then-unqualified", "activecell-use",
+            "copy-paste-special",
+            "select-in-loop",
+            "cell-write-in-loop",
+            "sheet-lookup-in-loop",
+            "delete-rows-in-loop"],
+                       }),
             "{kind:?}"
         );
         assert_eq!(rendered.stderr, "");
@@ -162,15 +167,21 @@ fn the_rules_not_run_are_rows_after_the_findings_with_no_module_and_no_lines() {
         text(&rendered),
         format!(
             "Module2\t2\t2\toption-explicit-missing\t{MISSING}\n\
+             \t\t\tselect-then-selection\t{IN_WORD}\n\
+             \t\t\tactivate-then-unqualified\t{IN_WORD}\n\
              \t\t\tactivecell-use\t{IN_WORD}\n\
-             \t\t\tcopy-paste-special\t{IN_WORD}\n"
+             \t\t\tcopy-paste-special\t{IN_WORD}\n\
+             \t\t\tselect-in-loop\t{IN_WORD}\n\
+             \t\t\tcell-write-in-loop\t{IN_WORD}\n\
+             \t\t\tsheet-lookup-in-loop\t{IN_WORD}\n\
+             \t\t\tdelete-rows-in-loop\t{IN_WORD}\n"
         )
     );
 
     let rendered = lint(&package(Kind::Pptm), None, &[], TSV);
     assert!(
         text(&rendered).ends_with(
-            "\t\t\tcopy-paste-special\tNot run: the rule is about Excel, and the host is \
+            "\t\t\tdelete-rows-in-loop\tNot run: the rule is about Excel, and the host is \
              PowerPoint.\n"
         ),
         "{}",
@@ -191,25 +202,36 @@ fn the_rules_not_run_are_rows_of_the_table_on_a_terminal_too() {
         rows,
         [
             ["Module2", "2"],
+            ["select-then-selection", "Not"],
+            ["activate-then-unqualified", "Not"],
             ["activecell-use", "Not"],
             ["copy-paste-special", "Not"],
+            ["select-in-loop", "Not"],
+            ["cell-write-in-loop", "Not"],
+            ["sheet-lookup-in-loop", "Not"],
+            ["delete-rows-in-loop", "Not"],
         ]
     );
 }
 
 #[test]
-fn a_vba_project_on_its_own_gets_only_the_language_rules_and_names_the_two_not_run() {
+fn a_vba_project_on_its_own_gets_only_the_language_rules_and_names_those_not_run() {
     let bytes = project().build();
 
     let rendered = lint(&bytes, None, &[], JSON);
     assert_eq!(
         json(&rendered),
         serde_json::json!({
-            "ok": true,
-            "schema_version": 1,
-            "findings": in_any_host(),
-            "rules_not_run": ["activecell-use", "copy-paste-special"],
-        })
+                   "ok": true,
+                   "schema_version": 1,
+                   "findings": in_any_host(),
+                   "rules_not_run": ["select-then-selection", "activate-then-unqualified", "activecell-use",
+        "copy-paste-special",
+        "select-in-loop",
+        "cell-write-in-loop",
+        "sheet-lookup-in-loop",
+        "delete-rows-in-loop"],
+               })
     );
 
     let rendered = lint(&bytes, None, &[], TSV);
@@ -217,8 +239,14 @@ fn a_vba_project_on_its_own_gets_only_the_language_rules_and_names_the_two_not_r
         text(&rendered),
         format!(
             "Module2\t2\t2\toption-explicit-missing\t{MISSING}\n\
+             \t\t\tselect-then-selection\t{NO_HOST}\n\
+             \t\t\tactivate-then-unqualified\t{NO_HOST}\n\
              \t\t\tactivecell-use\t{NO_HOST}\n\
-             \t\t\tcopy-paste-special\t{NO_HOST}\n"
+             \t\t\tcopy-paste-special\t{NO_HOST}\n\
+             \t\t\tselect-in-loop\t{NO_HOST}\n\
+             \t\t\tcell-write-in-loop\t{NO_HOST}\n\
+             \t\t\tsheet-lookup-in-loop\t{NO_HOST}\n\
+             \t\t\tdelete-rows-in-loop\t{NO_HOST}\n"
         )
     );
     assert_eq!(rendered.stderr, "");
@@ -315,7 +343,16 @@ fn one_module_named_still_names_the_rules_not_run() {
     assert_eq!(json(&rendered)["findings"], serde_json::json!([]));
     assert_eq!(
         json(&rendered)["rules_not_run"],
-        serde_json::json!(["activecell-use", "copy-paste-special"])
+        serde_json::json!([
+            "select-then-selection",
+            "activate-then-unqualified",
+            "activecell-use",
+            "copy-paste-special",
+            "select-in-loop",
+            "cell-write-in-loop",
+            "sheet-lookup-in-loop",
+            "delete-rows-in-loop"
+        ])
     );
 }
 
@@ -326,7 +363,16 @@ fn a_vba_project_with_no_module_still_names_the_rules_not_run() {
     assert_eq!(json(&rendered)["findings"], serde_json::json!([]));
     assert_eq!(
         json(&rendered)["rules_not_run"],
-        serde_json::json!(["activecell-use", "copy-paste-special"])
+        serde_json::json!([
+            "select-then-selection",
+            "activate-then-unqualified",
+            "activecell-use",
+            "copy-paste-special",
+            "select-in-loop",
+            "cell-write-in-loop",
+            "sheet-lookup-in-loop",
+            "delete-rows-in-loop"
+        ])
     );
 }
 

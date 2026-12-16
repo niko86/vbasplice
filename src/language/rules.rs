@@ -5,11 +5,14 @@
 //!
 //! The rules about Excel's object model are here too. Each still reads only
 //! the statement: whether it is run is decided at the layer's entry point,
-//! from the host the layer is told.
+//! from the host the layer is told. Four of them ask one thing more, of the
+//! block reader: whether the statement is inside a loop.
 
 use std::ops::Range;
 
-use super::statements::Statement;
+use super::blocks::Place;
+use super::statements::{self, Statement};
+use super::tokens::{Kind, Token};
 use super::{Finding, Rule};
 
 /// The finding of `rule` on the whole of `statement`.
@@ -106,4 +109,188 @@ pub(super) fn copy_paste_special(statements: &[Statement<'_>]) -> Vec<Finding> {
         .filter(|statement| statement.holds_member("PasteSpecial"))
         .map(|statement| finding(Rule::CopyPasteSpecial, statement))
         .collect()
+}
+
+/// The finding of `rule` on each of `statements` that is inside a loop and
+/// that `matches` holds for.
+fn in_a_loop(
+    rule: Rule,
+    statements: &[Statement<'_>],
+    places: &[Place],
+    matches: impl Fn(&Statement<'_>) -> bool,
+) -> Vec<Finding> {
+    statements
+        .iter()
+        .zip(places)
+        .filter(|(statement, place)| place.loops > 0 && matches(statement))
+        .map(|(statement, _)| finding(rule, statement))
+        .collect()
+}
+
+/// `select-in-loop`: a statement inside a loop that calls `.Select` or
+/// `.Activate`, so that the selection moves on every pass.
+///
+/// Either name counts only as a member, after a `.`, as `.PasteSpecial`
+/// does: `Select Case` is another statement, and `Selection` another name.
+pub(super) fn select_in_loop(statements: &[Statement<'_>], places: &[Place]) -> Vec<Finding> {
+    in_a_loop(Rule::SelectInLoop, statements, places, |statement| {
+        statement.holds_member("Select") || statement.holds_member("Activate")
+    })
+}
+
+/// `cell-write-in-loop`: a statement inside a loop that assigns to a
+/// `Cells(…)` or a `Range(…)`, or to its value or formula: a call into the
+/// sheet on every pass.
+///
+/// There is no expression parser, so the rule reads the left of a Let
+/// statement ([MS-VBAL] 5.4.3.8) as tokens: see [`writes_cell`].
+pub(super) fn cell_write_in_loop(statements: &[Statement<'_>], places: &[Place]) -> Vec<Finding> {
+    in_a_loop(Rule::CellWriteInLoop, statements, places, |statement| {
+        statement.parts().into_iter().any(writes_cell)
+    })
+}
+
+/// The members of a range that hold what its cells hold: an assignment to
+/// one writes the cells. One that holds how they look does not.
+const WRITTEN: [&str; 9] = [
+    "Value",
+    "Value2",
+    "Formula",
+    "Formula2",
+    "FormulaR1C1",
+    "Formula2R1C1",
+    "FormulaLocal",
+    "FormulaR1C1Local",
+    "FormulaArray",
+];
+
+/// Whether `part`, a statement or what a single-line `If` runs, assigns to a
+/// cell.
+///
+/// It does where, after a `Let` or none, it starts with a chain of names,
+/// each followed by any number of parenthesised argument lists and joined to
+/// the next by a `.` ([MS-VBAL] 5.6.12, 5.6.13), with a `.` before the first
+/// or none ([MS-VBAL] 5.6.15), and the chain is followed by `=`; and the
+/// chain ends in `Cells` or `Range` with one argument list, or in that and
+/// one of [`WRITTEN`]. Anything else before the `=` is not a chain, which
+/// leaves out a comparison: in `Debug.Print Cells(1, 1) = 2` two names
+/// stand side by side. A `Set` binds a name and writes no cell.
+///
+/// A cell come to another way is not seen: by `.Offset(…)` or `.Resize(…)`,
+/// through a variable, `ActiveCell` or `Selection`, or as the object of a
+/// `With` block.
+fn writes_cell(part: &[Token<'_>]) -> bool {
+    let mut rest = match part.first() {
+        Some(word) if statements::is(word, "Let") => &part[1..],
+        _ => part,
+    };
+    if rest.first().is_some_and(|word| special(word, ".")) {
+        rest = &rest[1..];
+    }
+    // Each name of the chain, and how many argument lists follow it.
+    let mut chain: Vec<(&Token<'_>, usize)> = Vec::new();
+    loop {
+        let Some(name) = rest.first().filter(|word| word.kind == Kind::Identifier) else {
+            return false;
+        };
+        rest = &rest[1..];
+        let mut lists = 0;
+        while let Some(len) = argument_list(rest) {
+            rest = &rest[len..];
+            lists += 1;
+        }
+        chain.push((name, lists));
+        match rest.first() {
+            Some(word) if special(word, ".") => rest = &rest[1..],
+            Some(word) if special(word, "=") => break,
+            _ => return false,
+        }
+    }
+    let cell = |&(name, lists): &(&Token<'_>, usize)| {
+        lists == 1
+            && ["Cells", "Range"]
+                .iter()
+                .any(|cells| statements::is(name, cells))
+    };
+    match chain.as_slice() {
+        [.., last] if cell(last) => true,
+        [.., before, (member, 0)] => {
+            cell(before)
+                && WRITTEN
+                    .iter()
+                    .any(|written| statements::is(member, written))
+        }
+        _ => false,
+    }
+}
+
+/// `sheet-lookup-in-loop`: a statement inside a loop that looks a sheet up
+/// by a string, `Sheets("…")` or `Worksheets("…")`, so that the name is
+/// searched for on every pass.
+///
+/// Either name, alone or after a `.`, with one string token and nothing
+/// else in its parentheses: a sheet looked up by a number, a variable or a
+/// string put together in the loop is not one that a variable set before
+/// the loop could stand for. One finding for the statement.
+pub(super) fn sheet_lookup_in_loop(statements: &[Statement<'_>], places: &[Place]) -> Vec<Finding> {
+    in_a_loop(Rule::SheetLookupInLoop, statements, places, |statement| {
+        statement.words().windows(4).any(|words| {
+            ["Sheets", "Worksheets"]
+                .iter()
+                .any(|sheets| statements::is(&words[0], sheets))
+                && special(&words[1], "(")
+                && words[2].kind == Kind::String
+                && special(&words[3], ")")
+        })
+    })
+}
+
+/// `delete-rows-in-loop`: a statement inside a loop that deletes rows, so
+/// that the sheet is rearranged on every pass.
+///
+/// Two patterns: `.EntireRow.Delete`, and `Rows`, alone or after a `.`,
+/// with one argument list and `.Delete` straight after it. Rows deleted
+/// another way are not seen: through a variable, `Selection` or a `With`
+/// block's object, or as a range that happens to be whole rows.
+pub(super) fn delete_rows_in_loop(statements: &[Statement<'_>], places: &[Place]) -> Vec<Finding> {
+    in_a_loop(Rule::DeleteRowsInLoop, statements, places, |statement| {
+        let words = statement.words();
+        let deletes = |after: &[Token<'_>]| {
+            after.len() >= 2 && special(&after[0], ".") && statements::is(&after[1], "Delete")
+        };
+        (0..words.len()).any(|at| {
+            let after = &words[at + 1..];
+            if statements::is(&words[at], "EntireRow") {
+                at > 0 && special(&words[at - 1], ".") && deletes(after)
+            } else {
+                statements::is(&words[at], "Rows")
+                    && argument_list(after).is_some_and(|len| deletes(&after[len..]))
+            }
+        })
+    })
+}
+
+/// Whether `word` is the special token `text`.
+fn special(word: &Token<'_>, text: &str) -> bool {
+    word.kind == Kind::Special && word.text == text
+}
+
+/// The length in tokens of the parenthesised argument list `words` starts
+/// with, to the `)` that closes it, if it starts with one.
+fn argument_list(words: &[Token<'_>]) -> Option<usize> {
+    if !special(words.first()?, "(") {
+        return None;
+    }
+    let mut depth = 0usize;
+    for (at, word) in words.iter().enumerate() {
+        if special(word, "(") {
+            depth += 1;
+        } else if special(word, ")") {
+            depth -= 1;
+            if depth == 0 {
+                return Some(at + 1);
+            }
+        }
+    }
+    None
 }

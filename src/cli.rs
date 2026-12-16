@@ -158,7 +158,7 @@ pub enum Command {
     /// for each place a rule matched, by module, lines and rule. Nothing is
     /// written, and findings exit 0.
     ///
-    /// There are five rules so far, and `vbasplice help rules` lists them
+    /// There are eleven rules so far, and `vbasplice help rules` lists them
     /// with what each looks for. Lines count from 1 in the source as get
     /// prints it, Attribute lines included. A locked project is read like
     /// any other. If one module's source does not decode from the project's

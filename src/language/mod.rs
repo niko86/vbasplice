@@ -6,8 +6,10 @@
 //! `tests/layering.rs` holds it to. Its primary source is [MS-VBAL], as
 //! [MS-OVBA] is the container code's.
 
+mod blocks;
 mod rules;
 mod statements;
+mod then;
 mod tokens;
 
 use self::statements::Statement;
@@ -63,20 +65,40 @@ pub enum Rule {
     ResumeNextUnrestored,
     /// A statement that declares something `As Integer`.
     IntegerDeclared,
+    /// A statement that ends in `.Select`, and the next one on Excel's
+    /// `Selection`.
+    SelectThenSelection,
+    /// A statement that selects or activates a sheet, and the next one where
+    /// it uses a bare `Range(…)` or `Cells(…)`.
+    ActivateThenUnqualified,
     /// A statement that uses Excel's `ActiveCell`.
     ActivecellUse,
     /// A statement that calls Excel's `.PasteSpecial`.
     CopyPasteSpecial,
+    /// A statement inside a loop that calls Excel's `.Select` or `.Activate`.
+    SelectInLoop,
+    /// A statement inside a loop that assigns to a cell of Excel's.
+    CellWriteInLoop,
+    /// A statement inside a loop that looks a sheet of Excel's up by a string.
+    SheetLookupInLoop,
+    /// A statement inside a loop that deletes rows of Excel's.
+    DeleteRowsInLoop,
 }
 
 impl Rule {
     /// Every rule, in the order they are listed.
-    pub const ALL: [Rule; 5] = [
+    pub const ALL: [Rule; 11] = [
         Rule::OptionExplicitMissing,
         Rule::ResumeNextUnrestored,
         Rule::IntegerDeclared,
+        Rule::SelectThenSelection,
+        Rule::ActivateThenUnqualified,
         Rule::ActivecellUse,
         Rule::CopyPasteSpecial,
+        Rule::SelectInLoop,
+        Rule::CellWriteInLoop,
+        Rule::SheetLookupInLoop,
+        Rule::DeleteRowsInLoop,
     ];
 
     /// The rule's id, frozen once released.
@@ -85,8 +107,14 @@ impl Rule {
             Rule::OptionExplicitMissing => "option-explicit-missing",
             Rule::ResumeNextUnrestored => "resume-next-unrestored",
             Rule::IntegerDeclared => "integer-declared",
+            Rule::SelectThenSelection => "select-then-selection",
+            Rule::ActivateThenUnqualified => "activate-then-unqualified",
             Rule::ActivecellUse => "activecell-use",
             Rule::CopyPasteSpecial => "copy-paste-special",
+            Rule::SelectInLoop => "select-in-loop",
+            Rule::CellWriteInLoop => "cell-write-in-loop",
+            Rule::SheetLookupInLoop => "sheet-lookup-in-loop",
+            Rule::DeleteRowsInLoop => "delete-rows-in-loop",
         }
     }
 
@@ -106,6 +134,15 @@ impl Rule {
                 "The statement declares something As Integer, which overflows past 32,767; \
                  a Long holds any row number."
             }
+            Rule::SelectThenSelection => {
+                "A statement that ends in .Select is followed by one on Selection, so the \
+                 selection is moved only to be named; the second can address the range itself."
+            }
+            Rule::ActivateThenUnqualified => {
+                "A sheet is selected or activated and the next statement uses a bare Range or \
+                 Cells, which is read on whichever sheet is active; qualified by its sheet, \
+                 it needs none activated."
+            }
             Rule::ActivecellUse => {
                 "The statement uses ActiveCell, so what it does depends on where the cursor \
                  is; a range addressed by its sheet does not."
@@ -113,6 +150,24 @@ impl Rule {
             Rule::CopyPasteSpecial => {
                 "The statement calls PasteSpecial, which goes through the clipboard; \
                  assigning the values, or copying to a destination, does not."
+            }
+            Rule::SelectInLoop => {
+                "The statement calls Select or Activate inside a loop, so the selection \
+                 moves on every pass; a range addressed directly needs neither."
+            }
+            Rule::CellWriteInLoop => {
+                "The statement writes a cell inside a loop, which is a call into the sheet \
+                 on every pass; an array filled in the loop and written once is one call."
+            }
+            Rule::SheetLookupInLoop => {
+                "The statement looks a sheet up by its name inside a loop, so the name is \
+                 searched for on every pass; a variable set before the loop is looked up \
+                 once."
+            }
+            Rule::DeleteRowsInLoop => {
+                "The statement deletes rows inside a loop, so the sheet is rearranged on \
+                 every pass; rows gathered in the loop and deleted after it are deleted \
+                 once."
             }
         }
     }
@@ -127,8 +182,28 @@ impl Rule {
                 "An On Error Resume Next that nothing later in its procedure undoes."
             }
             Rule::IntegerDeclared => "A statement that declares something As Integer.",
+            Rule::SelectThenSelection => {
+                "A statement that ends in .Select, followed by a statement on Selection."
+            }
+            Rule::ActivateThenUnqualified => {
+                "A statement that selects or activates a sheet, followed by one that uses a \
+                 bare Range or Cells."
+            }
             Rule::ActivecellUse => "A statement that uses ActiveCell.",
             Rule::CopyPasteSpecial => "A statement that calls .PasteSpecial.",
+            Rule::SelectInLoop => "A statement inside a loop that calls .Select or .Activate.",
+            Rule::CellWriteInLoop => {
+                "A statement inside a loop that assigns to a Cells(...) or Range(...), or to \
+                 its value or formula."
+            }
+            Rule::SheetLookupInLoop => {
+                "A statement inside a loop that looks a sheet up by a string: \
+                 Sheets(\"...\") or Worksheets(\"...\")."
+            }
+            Rule::DeleteRowsInLoop => {
+                "A statement inside a loop that deletes rows: Rows(...).Delete or \
+                 .EntireRow.Delete."
+            }
         }
     }
 
@@ -140,7 +215,14 @@ impl Rule {
             Rule::OptionExplicitMissing | Rule::ResumeNextUnrestored | Rule::IntegerDeclared => {
                 None
             }
-            Rule::ActivecellUse | Rule::CopyPasteSpecial => Some(Host::Excel),
+            Rule::SelectThenSelection
+            | Rule::ActivateThenUnqualified
+            | Rule::ActivecellUse
+            | Rule::CopyPasteSpecial
+            | Rule::SelectInLoop
+            | Rule::CellWriteInLoop
+            | Rule::SheetLookupInLoop
+            | Rule::DeleteRowsInLoop => Some(Host::Excel),
         }
     }
 
@@ -200,8 +282,15 @@ pub fn findings(source: &str, host: Option<Host>, rules: &[Rule]) -> Found {
     let mut findings: Vec<Finding> = option_explicit_missing(&statements).into_iter().collect();
     findings.extend(rules::resume_next_unrestored(&statements, &procedures));
     findings.extend(rules::integer_declared(&statements));
+    findings.extend(then::select_then_selection(&statements, &procedures));
+    findings.extend(then::activate_then_unqualified(&statements, &procedures));
     findings.extend(rules::activecell_use(&statements));
     findings.extend(rules::copy_paste_special(&statements));
+    let places = blocks::read(&statements, &procedures);
+    findings.extend(rules::select_in_loop(&statements, &places));
+    findings.extend(rules::cell_write_in_loop(&statements, &places));
+    findings.extend(rules::sheet_lookup_in_loop(&statements, &places));
+    findings.extend(rules::delete_rows_in_loop(&statements, &places));
     findings.retain(|finding| run.contains(&finding.rule));
     // Stable, so findings on the same lines stay in the order of their rules.
     findings.sort_by_key(|finding| (finding.first_line, finding.last_line));
