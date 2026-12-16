@@ -11,6 +11,15 @@ use vbasplice::language::{self, Host, Rule};
 const ACTIVECELL: &str = "activecell-use";
 const PASTE: &str = "copy-paste-special";
 
+/// The rules about Excel, in the order they are listed: what is not run
+/// where every rule is wanted and the host is not Excel.
+const ABOUT_EXCEL: [&str; 4] = [
+    "select-then-selection",
+    "activate-then-unqualified",
+    ACTIVECELL,
+    PASTE,
+];
+
 /// The findings of every rule in `source`, in `host`, as rule id, first line
 /// and last line, and the ids of the rules not run, once its tokens are seen
 /// to concatenate back to it.
@@ -199,7 +208,7 @@ fn in_excel_both_rules_are_run_and_none_is_left_out() {
 fn with_no_host_the_rules_about_excel_are_not_run_and_are_named() {
     assert_eq!(
         told(&both(), None, &Rule::ALL),
-        (vec![], vec![ACTIVECELL, PASTE])
+        (vec![], ABOUT_EXCEL.to_vec())
     );
 }
 
@@ -208,7 +217,7 @@ fn in_another_host_the_rules_about_excel_are_not_run_and_are_named() {
     for host in [Host::Word, Host::PowerPoint] {
         assert_eq!(
             told(&both(), Some(host), &Rule::ALL),
-            (vec![], vec![ACTIVECELL, PASTE]),
+            (vec![], ABOUT_EXCEL.to_vec()),
             "{host:?}"
         );
     }
@@ -222,7 +231,7 @@ fn a_rule_about_the_language_is_run_whatever_the_host() {
             told(source, host, &Rule::ALL),
             (
                 vec![("option-explicit-missing", 1, 1)],
-                vec![ACTIVECELL, PASTE]
+                ABOUT_EXCEL.to_vec()
             ),
             "{host:?}"
         );
@@ -275,7 +284,7 @@ fn a_rule_is_about_the_language_or_about_excel() {
         .filter(|rule| rule.host() == Some(Host::Excel))
         .map(Rule::id)
         .collect();
-    assert_eq!(about_excel, [ACTIVECELL, PASTE]);
+    assert_eq!(about_excel, ABOUT_EXCEL);
     assert_eq!(Rule::ActivecellUse.about(), "excel");
     assert_eq!(Rule::OptionExplicitMissing.about(), "language");
     assert_eq!(Rule::OptionExplicitMissing.host(), None);

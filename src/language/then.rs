@@ -1,0 +1,218 @@
+//! The rules that match one statement followed by another: the "then" of a
+//! rule's name.
+//!
+//! Each is about Excel's object model, and whether it is run is decided at
+//! the layer's entry point. There is no expression parser, so each says
+//! below exactly which tokens it takes for its pattern: what it does not
+//! see to be the pattern is no finding.
+//!
+//! A loop's edge is told here by how a statement begins. The layer has no
+//! block reader yet; once it has one, [`loop_edge`] can give way to it.
+
+use std::ops::Range;
+
+use super::statements::{Statement, is};
+use super::tokens::{Kind, Token};
+use super::{Finding, Rule};
+
+/// The pairs a "then" rule is looked for in: a statement and the next one
+/// of the same procedure, where control runs straight from the one to the
+/// other.
+///
+/// Comments, `Rem`s and blank lines are no statements, so none stands
+/// between two; two statements joined by a `:` are two. What does stand
+/// between, and leaves no pair:
+///
+/// - a line label ([MS-VBAL] 5.4.1.1), which control can be sent to from
+///   elsewhere. A name with its `:` is read as a statement of its own, so
+///   the two are not next to one another, whether the label has a line to
+///   itself or shares the second statement's. A line number is the first
+///   token of the statement it labels, and only there does a statement
+///   begin with a number;
+/// - a loop's opening or closing statement, which is itself the first or
+///   the second of no pair: what it reads, it may read again at every turn;
+/// - a conditional compilation line ([MS-VBAL] 3.4), since the two are then
+///   in different branches, or one is in a branch and the other in none;
+/// - the end of a procedure. Statements outside any procedure cannot
+///   compile, and are not looked at.
+fn pairs<'s, 'a>(
+    statements: &'s [Statement<'a>],
+    procedures: &'s [Range<usize>],
+) -> impl Iterator<Item = (&'s Statement<'a>, &'s Statement<'a>)> {
+    procedures
+        .iter()
+        .flat_map(|procedure| statements[procedure.clone()].windows(2))
+        .map(|pair| (&pair[0], &pair[1]))
+        .filter(|(first, second)| {
+            !second.after_directive && !numbered(second) && !loop_edge(first) && !loop_edge(second)
+        })
+}
+
+/// Whether a line number labels `statement` ([MS-VBAL] 5.4.1.1,
+/// `line-number-label`).
+fn numbered(statement: &Statement<'_>) -> bool {
+    statement
+        .words()
+        .first()
+        .is_some_and(|word| word.kind == Kind::Number)
+}
+
+/// Whether `statement` opens or closes a loop ([MS-VBAL] 5.4.2): it begins
+/// with `For`, which `For Each` does too, `Do` or `While`, or with `Next`,
+/// `Loop` or `Wend`. Each is reserved ([MS-VBAL] 3.3.5.2), so nothing else
+/// begins with one. Nesting is not followed: nothing here needs to know
+/// which opening a closing belongs to.
+fn loop_edge(statement: &Statement<'_>) -> bool {
+    ["For", "Do", "While", "Next", "Loop", "Wend"]
+        .iter()
+        .any(|keyword| statement.starts_with(keyword))
+}
+
+/// The finding of `rule` over both statements of a pair.
+fn finding(rule: Rule, first: &Statement<'_>, second: &Statement<'_>) -> Finding {
+    Finding {
+        rule,
+        first_line: first.first_line,
+        last_line: second.last_line,
+    }
+}
+
+/// Whether `token` is the special token `text`.
+fn special(token: &Token<'_>, text: &str) -> bool {
+    token.kind == Kind::Special && token.text == text
+}
+
+/// `select-then-selection`: a statement that ends in `.Select`, followed by
+/// a statement on `Selection`: the selection is moved only so that the next
+/// statement can name what was selected.
+///
+/// The first ends in `.Select` where its last two tokens are a `.` and the
+/// name, whatever comes before: a range, a sheet, the object of a `With`,
+/// or the `If … Then` of a one-line `If`, which is a flat statement here. A
+/// `Select` with arguments after it does not end the statement, and is not
+/// the pattern. The second is on `Selection` where it begins with the name
+/// and goes on past it, or begins `With Selection`. One that only reads
+/// `Selection` further in (`n = Selection.Count`) is not on it, and
+/// `ActiveCell` is `activecell-use`'s. There is no expression parser, so a
+/// project that declares a `Selection` of its own is reported too.
+pub(super) fn select_then_selection(
+    statements: &[Statement<'_>],
+    procedures: &[Range<usize>],
+) -> Vec<Finding> {
+    pairs(statements, procedures)
+        .filter(|(first, second)| ends_in_select(first.words()) && on_selection(second.words()))
+        .map(|(first, second)| finding(Rule::SelectThenSelection, first, second))
+        .collect()
+}
+
+/// Whether the statement's last two tokens are `.` and `Select`.
+fn ends_in_select(words: &[Token<'_>]) -> bool {
+    matches!(words, [.., dot, verb] if special(dot, ".") && is(verb, "Select"))
+}
+
+/// Whether the statement begins `Selection` and is more than the name, or
+/// begins `With Selection`.
+fn on_selection(words: &[Token<'_>]) -> bool {
+    match words {
+        [with, name, ..] if is(with, "With") => is(name, "Selection"),
+        [name, _, ..] => is(name, "Selection"),
+        _ => false,
+    }
+}
+
+/// `activate-then-unqualified`: a statement that selects or activates a
+/// sheet, followed by one that uses a bare `Range(…)` or `Cells(…)`, which
+/// is read on whichever sheet is active.
+pub(super) fn activate_then_unqualified(
+    statements: &[Statement<'_>],
+    procedures: &[Range<usize>],
+) -> Vec<Finding> {
+    pairs(statements, procedures)
+        .filter(|(first, second)| hops_sheet(first.words()) && uses_bare(second.words()))
+        .map(|(first, second)| finding(Rule::ActivateThenUnqualified, first, second))
+        .collect()
+}
+
+/// Whether the statement is seen to select or activate a sheet: it ends in
+/// `.Select` or `.Activate`, and what the `.` follows is one of three.
+///
+/// - `Sheets(…)` or `Worksheets(…)`, however qualified: the `)` before the
+///   `.` closes the `(` after the name. So `Sheets("a").Range("b").Select`,
+///   whose `)` closes `Range`'s, is a range selected and no sheet.
+/// - `ActiveSheet`, however qualified.
+/// - For `.Activate` alone, a name that nothing qualifies and that is not
+///   one of [`NOT_SHEETS`]: a variable or a sheet's code name. A workbook
+///   held in a variable is taken for a sheet by this. A name's `.Select`
+///   says nothing, since a range in a variable is selected the same way.
+///
+/// With no expression parser, a sheet reached any other way is not seen:
+/// one in a variable or by its code name that is selected, the object of a
+/// `With`, what a function gives back, `Charts(…)`, and a `Select` with
+/// its `Replace` argument.
+fn hops_sheet(words: &[Token<'_>]) -> bool {
+    let [receiver @ .., dot, verb] = words else {
+        return false;
+    };
+    let activates = is(verb, "Activate");
+    if !special(dot, ".") || !(activates || is(verb, "Select")) {
+        return false;
+    }
+    match receiver {
+        [.., last] if is(last, "ActiveSheet") => true,
+        [.., last] if special(last, ")") => opener(receiver).is_some_and(|open| {
+            open.checked_sub(1).is_some_and(|before| {
+                is(&receiver[before], "Sheets") || is(&receiver[before], "Worksheets")
+            })
+        }),
+        [.., before, _] if special(before, ".") => false,
+        [.., last] => {
+            activates
+                && last.kind == Kind::Identifier
+                && !NOT_SHEETS.iter().any(|name| is(last, name))
+        }
+        [] => false,
+    }
+}
+
+/// Names of Excel's own that `.Activate` follows and that are never a
+/// sheet.
+const NOT_SHEETS: [&str; 5] = [
+    "Selection",
+    "ActiveCell",
+    "ActiveWorkbook",
+    "ThisWorkbook",
+    "ActiveWindow",
+];
+
+/// Where the `(` is that the `)` at the end of `words` closes, if one does.
+/// A parenthesis inside a string is no token of its own.
+fn opener(words: &[Token<'_>]) -> Option<usize> {
+    let mut depth = 0usize;
+    for (at, word) in words.iter().enumerate().rev() {
+        if special(word, ")") {
+            depth += 1;
+        } else if special(word, "(") {
+            depth = depth.checked_sub(1)?;
+            if depth == 0 {
+                return Some(at);
+            }
+        }
+    }
+    None
+}
+
+/// Whether the statement uses a bare `Range(…)` or `Cells(…)`: the name,
+/// with a `(` after it and no `.` before it, anywhere in the statement. A
+/// `.` before it is an object's member ([MS-VBAL] 5.6.12) or, with nothing
+/// written before the `.`, the member of a `With` block's object ([MS-VBAL]
+/// 5.6.15): either way the sheet is said. `As Range` has no `(`, and
+/// neither has `Cells.Clear`, which is bare and is not looked for.
+fn uses_bare(words: &[Token<'_>]) -> bool {
+    (0..words.len()).any(|at| {
+        (is(&words[at], "Range") || is(&words[at], "Cells"))
+            && words.get(at + 1).is_some_and(|next| special(next, "("))
+            && !at
+                .checked_sub(1)
+                .is_some_and(|before| special(&words[before], "."))
+    })
+}

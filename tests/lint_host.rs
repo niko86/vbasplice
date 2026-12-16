@@ -145,7 +145,7 @@ fn a_word_or_powerpoint_package_gets_only_the_language_rules_and_names_the_two_n
                 "ok": true,
                 "schema_version": 1,
                 "findings": in_any_host(),
-                "rules_not_run": ["activecell-use", "copy-paste-special"],
+                "rules_not_run": ["select-then-selection", "activate-then-unqualified", "activecell-use", "copy-paste-special"],
             }),
             "{kind:?}"
         );
@@ -162,6 +162,8 @@ fn the_rules_not_run_are_rows_after_the_findings_with_no_module_and_no_lines() {
         text(&rendered),
         format!(
             "Module2\t2\t2\toption-explicit-missing\t{MISSING}\n\
+             \t\t\tselect-then-selection\t{IN_WORD}\n\
+             \t\t\tactivate-then-unqualified\t{IN_WORD}\n\
              \t\t\tactivecell-use\t{IN_WORD}\n\
              \t\t\tcopy-paste-special\t{IN_WORD}\n"
         )
@@ -191,6 +193,8 @@ fn the_rules_not_run_are_rows_of_the_table_on_a_terminal_too() {
         rows,
         [
             ["Module2", "2"],
+            ["select-then-selection", "Not"],
+            ["activate-then-unqualified", "Not"],
             ["activecell-use", "Not"],
             ["copy-paste-special", "Not"],
         ]
@@ -208,7 +212,7 @@ fn a_vba_project_on_its_own_gets_only_the_language_rules_and_names_the_two_not_r
             "ok": true,
             "schema_version": 1,
             "findings": in_any_host(),
-            "rules_not_run": ["activecell-use", "copy-paste-special"],
+            "rules_not_run": ["select-then-selection", "activate-then-unqualified", "activecell-use", "copy-paste-special"],
         })
     );
 
@@ -217,6 +221,8 @@ fn a_vba_project_on_its_own_gets_only_the_language_rules_and_names_the_two_not_r
         text(&rendered),
         format!(
             "Module2\t2\t2\toption-explicit-missing\t{MISSING}\n\
+             \t\t\tselect-then-selection\t{NO_HOST}\n\
+             \t\t\tactivate-then-unqualified\t{NO_HOST}\n\
              \t\t\tactivecell-use\t{NO_HOST}\n\
              \t\t\tcopy-paste-special\t{NO_HOST}\n"
         )
@@ -315,7 +321,12 @@ fn one_module_named_still_names_the_rules_not_run() {
     assert_eq!(json(&rendered)["findings"], serde_json::json!([]));
     assert_eq!(
         json(&rendered)["rules_not_run"],
-        serde_json::json!(["activecell-use", "copy-paste-special"])
+        serde_json::json!([
+            "select-then-selection",
+            "activate-then-unqualified",
+            "activecell-use",
+            "copy-paste-special"
+        ])
     );
 }
 
@@ -326,7 +337,12 @@ fn a_vba_project_with_no_module_still_names_the_rules_not_run() {
     assert_eq!(json(&rendered)["findings"], serde_json::json!([]));
     assert_eq!(
         json(&rendered)["rules_not_run"],
-        serde_json::json!(["activecell-use", "copy-paste-special"])
+        serde_json::json!([
+            "select-then-selection",
+            "activate-then-unqualified",
+            "activecell-use",
+            "copy-paste-special"
+        ])
     );
 }
 

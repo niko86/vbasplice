@@ -10,7 +10,7 @@ use vbasplice::language::{self, Host, Rule};
 /// The rule ids and their sentences, transcribed and not derived, as the
 /// exit-code table is pinned: an id is frozen once released, so a rename
 /// fails here.
-const RULES: [(&str, Rule, &str); 5] = [
+const RULES: [(&str, Rule, &str); 7] = [
     (
         "option-explicit-missing",
         Rule::OptionExplicitMissing,
@@ -28,6 +28,19 @@ const RULES: [(&str, Rule, &str); 5] = [
         Rule::IntegerDeclared,
         "The statement declares something As Integer, which overflows past 32,767; a Long \
          holds any row number.",
+    ),
+    (
+        "select-then-selection",
+        Rule::SelectThenSelection,
+        "A statement that ends in .Select is followed by one on Selection, so the selection \
+         is moved only to be named; the second can address the range itself.",
+    ),
+    (
+        "activate-then-unqualified",
+        Rule::ActivateThenUnqualified,
+        "A sheet is selected or activated and the next statement uses a bare Range or Cells, \
+         which is read on whichever sheet is active; qualified by its sheet, it needs none \
+         activated.",
     ),
     (
         "activecell-use",

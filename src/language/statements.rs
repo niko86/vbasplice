@@ -17,7 +17,18 @@ use super::tokens::{self, Kind, Token};
 pub(super) struct Statement<'a> {
     pub(super) first_line: usize,
     pub(super) last_line: usize,
+    /// Whether a conditional compilation line stands between the statement
+    /// before and this one.
+    pub(super) after_directive: bool,
     words: Vec<Token<'a>>,
+}
+
+impl<'a> Statement<'a> {
+    /// The statement's tokens, for a rule that looks at how they stand to
+    /// one another.
+    pub(super) fn words(&self) -> &[Token<'a>] {
+        &self.words
+    }
 }
 
 impl<'a> Statement<'a> {
@@ -66,7 +77,7 @@ impl<'a> Statement<'a> {
 }
 
 /// Whether `token` is the keyword `keyword`.
-fn is(token: &Token<'_>, keyword: &str) -> bool {
+pub(super) fn is(token: &Token<'_>, keyword: &str) -> bool {
     token.kind == Kind::Identifier && token.text.eq_ignore_ascii_case(keyword)
 }
 
@@ -102,6 +113,9 @@ pub(super) fn read<'a>(tokens: &[Token<'a>]) -> Vec<Statement<'a>> {
     // logical line is left out.
     let mut open = false;
     let mut left_out = false;
+    // Whether a conditional compilation line has come since the last
+    // statement began.
+    let mut directive = false;
     for token in tokens {
         match token.kind {
             Kind::LineEnd => {
@@ -113,7 +127,10 @@ pub(super) fn read<'a>(tokens: &[Token<'a>]) -> Vec<Statement<'a>> {
             // A comment that continues covers more than one line.
             Kind::Comment => line += line_ends(token.text),
             Kind::Whitespace => {}
-            Kind::Directive => left_out = true,
+            Kind::Directive => {
+                left_out = true;
+                directive = true;
+            }
             _ if left_out => {}
             Kind::Special if token.text == ":" => open = false,
             _ if !open && is(token, "Rem") => left_out = true,
@@ -122,6 +139,7 @@ pub(super) fn read<'a>(tokens: &[Token<'a>]) -> Vec<Statement<'a>> {
                     statements.push(Statement {
                         first_line: line,
                         last_line: line,
+                        after_directive: std::mem::take(&mut directive),
                         words: Vec::new(),
                     });
                     open = true;

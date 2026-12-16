@@ -8,6 +8,7 @@
 
 mod rules;
 mod statements;
+mod then;
 mod tokens;
 
 use self::statements::Statement;
@@ -63,6 +64,12 @@ pub enum Rule {
     ResumeNextUnrestored,
     /// A statement that declares something `As Integer`.
     IntegerDeclared,
+    /// A statement that ends in `.Select`, and the next one on Excel's
+    /// `Selection`.
+    SelectThenSelection,
+    /// A statement that selects or activates a sheet, and the next one where
+    /// it uses a bare `Range(…)` or `Cells(…)`.
+    ActivateThenUnqualified,
     /// A statement that uses Excel's `ActiveCell`.
     ActivecellUse,
     /// A statement that calls Excel's `.PasteSpecial`.
@@ -71,10 +78,12 @@ pub enum Rule {
 
 impl Rule {
     /// Every rule, in the order they are listed.
-    pub const ALL: [Rule; 5] = [
+    pub const ALL: [Rule; 7] = [
         Rule::OptionExplicitMissing,
         Rule::ResumeNextUnrestored,
         Rule::IntegerDeclared,
+        Rule::SelectThenSelection,
+        Rule::ActivateThenUnqualified,
         Rule::ActivecellUse,
         Rule::CopyPasteSpecial,
     ];
@@ -85,6 +94,8 @@ impl Rule {
             Rule::OptionExplicitMissing => "option-explicit-missing",
             Rule::ResumeNextUnrestored => "resume-next-unrestored",
             Rule::IntegerDeclared => "integer-declared",
+            Rule::SelectThenSelection => "select-then-selection",
+            Rule::ActivateThenUnqualified => "activate-then-unqualified",
             Rule::ActivecellUse => "activecell-use",
             Rule::CopyPasteSpecial => "copy-paste-special",
         }
@@ -105,6 +116,15 @@ impl Rule {
             Rule::IntegerDeclared => {
                 "The statement declares something As Integer, which overflows past 32,767; \
                  a Long holds any row number."
+            }
+            Rule::SelectThenSelection => {
+                "A statement that ends in .Select is followed by one on Selection, so the \
+                 selection is moved only to be named; the second can address the range itself."
+            }
+            Rule::ActivateThenUnqualified => {
+                "A sheet is selected or activated and the next statement uses a bare Range or \
+                 Cells, which is read on whichever sheet is active; qualified by its sheet, \
+                 it needs none activated."
             }
             Rule::ActivecellUse => {
                 "The statement uses ActiveCell, so what it does depends on where the cursor \
@@ -127,6 +147,13 @@ impl Rule {
                 "An On Error Resume Next that nothing later in its procedure undoes."
             }
             Rule::IntegerDeclared => "A statement that declares something As Integer.",
+            Rule::SelectThenSelection => {
+                "A statement that ends in .Select, followed by a statement on Selection."
+            }
+            Rule::ActivateThenUnqualified => {
+                "A statement that selects or activates a sheet, followed by one that uses a \
+                 bare Range or Cells."
+            }
             Rule::ActivecellUse => "A statement that uses ActiveCell.",
             Rule::CopyPasteSpecial => "A statement that calls .PasteSpecial.",
         }
@@ -140,7 +167,10 @@ impl Rule {
             Rule::OptionExplicitMissing | Rule::ResumeNextUnrestored | Rule::IntegerDeclared => {
                 None
             }
-            Rule::ActivecellUse | Rule::CopyPasteSpecial => Some(Host::Excel),
+            Rule::SelectThenSelection
+            | Rule::ActivateThenUnqualified
+            | Rule::ActivecellUse
+            | Rule::CopyPasteSpecial => Some(Host::Excel),
         }
     }
 
@@ -200,6 +230,8 @@ pub fn findings(source: &str, host: Option<Host>, rules: &[Rule]) -> Found {
     let mut findings: Vec<Finding> = option_explicit_missing(&statements).into_iter().collect();
     findings.extend(rules::resume_next_unrestored(&statements, &procedures));
     findings.extend(rules::integer_declared(&statements));
+    findings.extend(then::select_then_selection(&statements, &procedures));
+    findings.extend(then::activate_then_unqualified(&statements, &procedures));
     findings.extend(rules::activecell_use(&statements));
     findings.extend(rules::copy_paste_special(&statements));
     findings.retain(|finding| run.contains(&finding.rule));
