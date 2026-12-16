@@ -110,6 +110,10 @@ _Avoid_: warning, violation, issue, diagnostic
 A change to a source, made for one finding of a rule, that leaves every byte outside that finding's statements as it was. vbasplice prints a rewritten source and never writes one: writing it is a replace.
 _Avoid_: fix, autofix, refactor
 
+**Event handler**:
+A procedure Excel runs by itself when something happens to a worksheet, the workbook or the application, such as a selection changing or a sheet being activated. It is named for the object and the event, joined by `_`, and it lives in that object's module or in a class that declares the object `WithEvents`.
+_Avoid_: callback, listener, hook, trigger
+
 ### The contract
 
 **Answer**:
