@@ -96,12 +96,15 @@ fn range_selection(words: &[Token<'_>]) -> bool {
 /// Whether `words`, what comes before a `.Select`, is seen to be a range:
 /// its last member is `Range(…)`, `Cells(…)`, `Rows(…)`, `Columns(…)`,
 /// `Offset(…)` or `Resize(…)` with one argument list, or `Cells`,
-/// `EntireRow`, `EntireColumn`, `UsedRange` or `CurrentRegion` with none.
+/// `EntireRow` or `EntireColumn` with none.
 ///
 /// A sheet's `Range` is a range on that sheet, so `Sheets("a").Range("b")`
 /// is one, whatever qualifies it. A name alone, a sheet, a shape or a chart
 /// is not: after a sheet's select `Selection` is a range on it, and after a
 /// shape's it is a drawing object, so neither may stand for `Selection`.
+/// Nor is a `UsedRange` or a `CurrentRegion`: a statement that writes next
+/// to one grows it, so the cells it names would change from one statement
+/// of the stretch to the next, where `Selection` stays the cells selected.
 fn seen_range(words: &[Token<'_>]) -> bool {
     match words {
         [.., last] if special(last, ")") => opener(words).is_some_and(|open| {
@@ -111,15 +114,9 @@ fn seen_range(words: &[Token<'_>]) -> bool {
                     .any(|member| is(&words[name], member))
             })
         }),
-        [.., last] => [
-            "Cells",
-            "EntireRow",
-            "EntireColumn",
-            "UsedRange",
-            "CurrentRegion",
-        ]
-        .iter()
-        .any(|member| is(last, member)),
+        [.., last] => ["Cells", "EntireRow", "EntireColumn"]
+            .iter()
+            .any(|member| is(last, member)),
         [] => false,
     }
 }

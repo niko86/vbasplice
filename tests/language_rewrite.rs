@@ -254,8 +254,6 @@ fn every_range_the_rewrite_takes_is_rewritten() {
         "Range(\"A1\").Resize(2, 2)",
         "Range(\"A1\").EntireRow",
         "Range(\"A1\").EntireColumn",
-        "ws.UsedRange",
-        "Range(\"A1\").CurrentRegion",
     ] {
         let source = module(&[
             &format!("    {range}.Select"),
@@ -554,6 +552,13 @@ fn a_range_not_seen_to_stay_the_same_cells_refuses() {
         ("    Range(\"A\" & r).Select", "    Let r = 2"),
         ("    Range(\"A1\")(1).Select", "    n = 1"),
         ("    .Range(\"A1\").Select", "    End With"),
+        // A write next to the region grows it, so the cells it names would
+        // change between the statements it is written in.
+        (
+            "    Range(\"A1\").CurrentRegion.Select",
+            "    Selection.Offset(0, 1).Value = 2",
+        ),
+        ("    ws.UsedRange.Select", "    n = 1"),
     ] {
         refused(
             &module(&[
