@@ -144,7 +144,7 @@ struct HelpTopic {
 }
 
 /// The columns of `help rules`: one row a rule.
-const RULE_HEADERS: &[&str] = &["RULE", "HOST", "LOOKS FOR"];
+const RULE_HEADERS: &[&str] = &["RULE", "HOST", "REWRITE", "LOOKS FOR"];
 
 /// The payload of `help rules --json`: what every topic carries, and the
 /// rows as members.
@@ -160,6 +160,8 @@ struct RuleList {
 struct RuleRow {
     id: &'static str,
     host: &'static str,
+    /// Whether `rewrite` has a rewrite for the rule's findings.
+    rewrite: bool,
     looks_for: &'static str,
 }
 
@@ -173,6 +175,7 @@ pub fn topic(topic: Topic) -> Result<Answer> {
         let rules = Rule::ALL.map(|rule| RuleRow {
             id: rule.id(),
             host: rule.about(),
+            rewrite: rule.has_rewrite(),
             looks_for: rule.looks_for(),
         });
         let rows = rules
@@ -181,6 +184,7 @@ pub fn topic(topic: Topic) -> Result<Answer> {
                 vec![
                     row.id.to_owned(),
                     row.host.to_owned(),
+                    yes_no(row.rewrite),
                     row.looks_for.to_owned(),
                 ]
             })
@@ -617,6 +621,85 @@ pub fn lint(
     Ok(warn_of_assumed(answer, found.assumed_code_page))
 }
 
+/// The payload of `rewrite --json`.
+#[derive(Serialize)]
+struct RewriteFields {
+    module: String,
+    source: String,
+    /// The ids of the rules wanted that were not run for want of the host.
+    rules_not_run: Vec<&'static str>,
+    findings: Vec<OutcomeRow>,
+}
+
+/// One finding and what became of it, as `rewrite --json` gives it.
+#[derive(Serialize)]
+struct OutcomeRow {
+    rule: &'static str,
+    first_line: usize,
+    last_line: usize,
+    rewritten: bool,
+    refusal: Option<&'static str>,
+}
+
+/// What `rewrite` answers: the source of the module named `module`, as
+/// `get` prints it, with each finding of the rules in `rules` rewritten or
+/// refused. `host` is the host the caller says, if it says one.
+///
+/// At least one rule is wanted, and each must have a rewrite: no rule, or
+/// one with none, is a usage error, so that a typo does not read as a
+/// module with nothing to rewrite. Whatever is refused, the answer is a
+/// success. A rule not run for want of its host is named in the payload,
+/// and in a warning, since the human form is the source and has no row to
+/// name it in.
+pub fn rewrite(opened: Opened, module: &str, host: Option<Host>, rules: &[Rule]) -> Result<Answer> {
+    if rules.is_empty() {
+        return Err(Error::usage(
+            "rewrite wants at least one --rule; vbasplice help rules says which rules have \
+             a rewrite",
+        ));
+    }
+    if let Some(rule) = rules.iter().find(|rule| !rule.has_rewrite()) {
+        return Err(Error::usage(format!(
+            "the rule {} has no rewrite; vbasplice help rules says which rules have one",
+            rule.id()
+        )));
+    }
+    let Opened::VbaProject(mut project) = opened else {
+        return Err(no_vba_project(module));
+    };
+    let done = project.rewrite(module, host, rules)?;
+    let rewritten = done.rewritten;
+    let payload = RewriteFields {
+        module: done.module,
+        source: rewritten.source,
+        rules_not_run: rewritten.not_run.iter().map(|rule| rule.id()).collect(),
+        findings: rewritten
+            .outcomes
+            .iter()
+            .map(|outcome| OutcomeRow {
+                rule: outcome.finding.rule.id(),
+                first_line: outcome.finding.first_line,
+                last_line: outcome.finding.last_line,
+                rewritten: outcome.refusal.is_none(),
+                refusal: outcome.refusal.map(|refusal| refusal.id()),
+            })
+            .collect(),
+    };
+    let bytes = payload.source.clone().into_bytes();
+    let mut answer = Answer::bytes(payload, bytes)?;
+    for rule in &rewritten.not_run {
+        if let Some(about) = rule.host() {
+            let why = why_not_run(about, done.host);
+            let why = why.strip_prefix("Not run: ").unwrap_or(&why);
+            answer = answer.warn(format!(
+                "{} was not run: {why} The source is printed without its rewrite.",
+                rule.id()
+            ));
+        }
+    }
+    Ok(warn_of_assumed(answer, done.assumed_code_page))
+}
+
 /// What the row of a rule not run says: that it is about the host `about`,
 /// and that `host`, the one the rules were run for, is another or is not
 /// known.
@@ -715,9 +798,5 @@ fn row(field: &str, value: String) -> Vec<String> {
 }
 
 fn yes_no(flag: bool) -> String {
-    match flag {
-        true => "yes",
-        false => "no",
-    }
-    .to_owned()
+    crate::help::yes_no(flag).to_owned()
 }

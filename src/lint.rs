@@ -39,36 +39,41 @@ pub struct ModuleFinding {
 }
 
 impl VbaProject {
+    /// The host the rules are run for: the one the package's main document
+    /// says, or else `told`, the one the caller says. Where the two differ
+    /// the caller is refused, as for a mistake on the command line: the
+    /// rules about the host it says would report falsely on another's object
+    /// model (ADR-0004), and leaving them out unsaid would pass for running
+    /// them.
+    pub(crate) fn settled_host(&self, told: Option<Host>) -> Result<Option<Host>> {
+        match (self.host(), told) {
+            (Some(said), Some(told)) if said != told => Err(Error::usage(format!(
+                "the package's main document says its host is {}, so --host {} is not \
+                 taken: the rules about {} would report falsely on it; leave --host \
+                 out, which is for a VBA project given on its own",
+                said.name(),
+                told.as_str(),
+                told.name()
+            ))),
+            (said, told) => Ok(said.or(told)),
+        }
+    }
+
     /// The findings of the rules in `rules` in the module named `module`,
     /// matched as `get` matches it, or in every module, in order of name,
     /// where none is named.
     ///
     /// The host is the one the package's main document says. `host` is the
     /// one the caller says, which stands where the main document says none
-    /// vbasplice knows, and for a VBA project given on its own. Where the
-    /// two differ the caller is refused, as for a mistake on the command
-    /// line: the rules about the host it says would report falsely on
-    /// another's object model (ADR-0004), and leaving them out unsaid would
-    /// pass for running them.
+    /// vbasplice knows, and for a VBA project given on its own; the two are
+    /// settled by [`settled_host`](Self::settled_host).
     pub fn findings(
         &mut self,
         module: Option<&str>,
         host: Option<Host>,
         rules: &[Rule],
     ) -> Result<Findings> {
-        let host = match (self.host(), host) {
-            (Some(said), Some(told)) if said != told => {
-                return Err(Error::usage(format!(
-                    "the package's main document says its host is {}, so --host {} is not \
-                     taken: the rules about {} would report falsely on it; leave --host \
-                     out, which is for a VBA project given on its own",
-                    said.name(),
-                    told.as_str(),
-                    told.name()
-                )));
-            }
-            (said, told) => said.or(told),
-        };
+        let host = self.settled_host(host)?;
         // Which rules are not run is the host's to say and no source's, so
         // an empty source says it, for a project with no module too.
         let not_run = language::findings("", host, rules).not_run;

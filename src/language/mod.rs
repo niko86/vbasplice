@@ -1,5 +1,6 @@
 //! VBA read as a language: a source as text, its host and the rules wanted
-//! in, findings out.
+//! in, findings out; and beside them, the source with the findings of the
+//! rules that have a rewrite rewritten or refused.
 //!
 //! This layer knows only text (ADR-0004). It never sees a package, a VBA
 //! project or a stream, and it names nothing outside itself and `std`, which
@@ -7,12 +8,16 @@
 //! [MS-OVBA] is the container code's.
 
 mod blocks;
+mod rewrite;
 mod rules;
+mod select;
 mod statements;
 mod then;
 mod tokens;
 
 use self::statements::Statement;
+
+pub use self::rewrite::{Outcome, ProjectFacts, Refusal, Rewritten, rewrite};
 
 /// The Office application a VBA project runs in. The layer is told it, as a
 /// value of its own, by whoever knows where the source came from: nothing in
@@ -230,6 +235,11 @@ impl Rule {
     /// or its host.
     pub fn about(self) -> &'static str {
         self.host().map_or("language", Host::as_str)
+    }
+
+    /// Whether [`rewrite`] has a rewrite for the rule's findings.
+    pub fn has_rewrite(self) -> bool {
+        self == Rule::SelectThenSelection
     }
 
     /// The rule with the id `id`, or `None` for an id no rule has. An id is

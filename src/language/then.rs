@@ -36,15 +36,18 @@ use super::{Finding, Rule};
 ///   in different branches, or one is in a branch and the other in none;
 /// - the end of a procedure. Statements outside any procedure cannot
 ///   compile, and are not looked at.
-fn pairs<'s, 'a>(
-    statements: &'s [Statement<'a>],
+///
+/// Each pair is given as the index of its first statement in `statements`:
+/// the second is the one after it.
+fn pairs<'s>(
+    statements: &'s [Statement<'_>],
     procedures: &'s [Range<usize>],
-) -> impl Iterator<Item = (&'s Statement<'a>, &'s Statement<'a>)> {
+) -> impl Iterator<Item = usize> + 's {
     procedures
         .iter()
-        .flat_map(|procedure| statements[procedure.clone()].windows(2))
-        .map(|pair| (&pair[0], &pair[1]))
-        .filter(|(first, second)| {
+        .flat_map(|procedure| procedure.start..procedure.end.saturating_sub(1))
+        .filter(|&at| {
+            let (first, second) = (&statements[at], &statements[at + 1]);
             second.directives().is_empty()
                 && !numbered(second)
                 && !loop_edge(first)
@@ -54,7 +57,7 @@ fn pairs<'s, 'a>(
 
 /// Whether a line number labels `statement` ([MS-VBAL] 5.4.1.1,
 /// `line-number-label`).
-fn numbered(statement: &Statement<'_>) -> bool {
+pub(super) fn numbered(statement: &Statement<'_>) -> bool {
     statement
         .words()
         .first()
@@ -68,7 +71,7 @@ fn numbered(statement: &Statement<'_>) -> bool {
 /// block reader's, so `If c Then For …` is an edge here as it opens a loop
 /// there. Nesting is not followed: nothing here needs to know which opening
 /// a closing belongs to.
-fn loop_edge(statement: &Statement<'_>) -> bool {
+pub(super) fn loop_edge(statement: &Statement<'_>) -> bool {
     statement.parts().iter().any(|part| {
         part.first().is_some_and(|first| {
             ["For", "Do", "While", "Next", "Loop", "Wend"]
@@ -88,7 +91,7 @@ fn finding(rule: Rule, first: &Statement<'_>, second: &Statement<'_>) -> Finding
 }
 
 /// Whether `token` is the special token `text`.
-fn special(token: &Token<'_>, text: &str) -> bool {
+pub(super) fn special(token: &Token<'_>, text: &str) -> bool {
     token.kind == Kind::Special && token.text == text
 }
 
@@ -109,14 +112,30 @@ pub(super) fn select_then_selection(
     statements: &[Statement<'_>],
     procedures: &[Range<usize>],
 ) -> Vec<Finding> {
-    pairs(statements, procedures)
-        .filter(|(first, second)| ends_in_select(first.words()) && on_selection(second.words()))
-        .map(|(first, second)| finding(Rule::SelectThenSelection, first, second))
+    select_then_selection_at(statements, procedures)
+        .map(|at| {
+            finding(
+                Rule::SelectThenSelection,
+                &statements[at],
+                &statements[at + 1],
+            )
+        })
         .collect()
 }
 
+/// Where each finding of `select-then-selection` begins: the index of its
+/// statement that ends in `.Select`, for the rewrite to start from.
+pub(super) fn select_then_selection_at<'s>(
+    statements: &'s [Statement<'_>],
+    procedures: &'s [Range<usize>],
+) -> impl Iterator<Item = usize> + 's {
+    pairs(statements, procedures).filter(|&at| {
+        ends_in_select(statements[at].words()) && on_selection(statements[at + 1].words())
+    })
+}
+
 /// Whether the statement's last two tokens are `.` and `Select`.
-fn ends_in_select(words: &[Token<'_>]) -> bool {
+pub(super) fn ends_in_select(words: &[Token<'_>]) -> bool {
     matches!(words, [.., dot, verb] if special(dot, ".") && is(verb, "Select"))
 }
 
@@ -138,8 +157,14 @@ pub(super) fn activate_then_unqualified(
     procedures: &[Range<usize>],
 ) -> Vec<Finding> {
     pairs(statements, procedures)
-        .filter(|(first, second)| hops_sheet(first.words()) && uses_bare(second.words()))
-        .map(|(first, second)| finding(Rule::ActivateThenUnqualified, first, second))
+        .filter(|&at| hops_sheet(statements[at].words()) && uses_bare(statements[at + 1].words()))
+        .map(|at| {
+            finding(
+                Rule::ActivateThenUnqualified,
+                &statements[at],
+                &statements[at + 1],
+            )
+        })
         .collect()
 }
 
@@ -159,7 +184,7 @@ pub(super) fn activate_then_unqualified(
 /// one in a variable or by its code name that is selected, the object of a
 /// `With`, what a function gives back, `Charts(…)`, and a `Select` with
 /// its `Replace` argument.
-fn hops_sheet(words: &[Token<'_>]) -> bool {
+pub(super) fn hops_sheet(words: &[Token<'_>]) -> bool {
     let [receiver @ .., dot, verb] = words else {
         return false;
     };
@@ -196,7 +221,7 @@ const NOT_SHEETS: [&str; 5] = [
 
 /// Where the `(` is that the `)` at the end of `words` closes, if one does.
 /// A parenthesis inside a string is no token of its own.
-fn opener(words: &[Token<'_>]) -> Option<usize> {
+pub(super) fn opener(words: &[Token<'_>]) -> Option<usize> {
     let mut depth = 0usize;
     for (at, word) in words.iter().enumerate().rev() {
         if special(word, ")") {

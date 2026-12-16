@@ -106,6 +106,10 @@ _Avoid_: check, inspection, lint
 One place in a source where a rule matched: the module, the lines and the rule. Lines are counted from 1 in the source as it is stored, `Attribute` lines included.
 _Avoid_: warning, violation, issue, diagnostic
 
+**Rewrite**:
+A change to a source, made for one finding of a rule, that leaves every byte outside that finding's statements as it was. vbasplice prints a rewritten source and never writes one: writing it is a replace.
+_Avoid_: fix, autofix, refactor
+
 ### The contract
 
 **Answer**:

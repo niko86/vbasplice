@@ -46,19 +46,19 @@ fn help_rules_in_a_pipe_is_one_row_a_rule_and_lists_exactly_the_ids_there_are() 
 }
 
 #[test]
-fn a_row_is_the_rules_id_its_host_and_what_it_looks_for() {
+fn a_row_is_the_rules_id_its_host_whether_it_has_a_rewrite_and_what_it_looks_for() {
     let rendered = help_rules(TSV);
 
     assert!(
         text(&rendered).lines().any(|row| row
-            == "option-explicit-missing\tlanguage\tA module that has code and no Option \
+            == "option-explicit-missing\tlanguage\tno\tA module that has code and no Option \
                 Explicit statement."),
         "{}",
         text(&rendered)
     );
     for row in text(&rendered).lines() {
         let fields: Vec<&str> = row.split('\t').collect();
-        assert_eq!(fields.len(), 3, "{row}");
+        assert_eq!(fields.len(), 4, "{row}");
         assert!(fields.iter().all(|field| !field.trim().is_empty()), "{row}");
     }
 }
@@ -76,7 +76,7 @@ fn help_rules_on_a_terminal_is_a_table_under_its_headers() {
             .filter(|head| !head.is_empty())
             .map(str::trim)
             .collect::<Vec<_>>(),
-        ["RULE", "HOST", "LOOKS FOR"]
+        ["RULE", "HOST", "REWRITE", "LOOKS FOR"]
     );
     let listed: Vec<&str> = lines
         .map(|row| row.split_whitespace().next().unwrap())
@@ -103,6 +103,7 @@ fn help_rules_under_json_gives_the_same_rows_as_members() {
         rules.contains(&serde_json::json!({
             "id": "option-explicit-missing",
             "host": "language",
+            "rewrite": false,
             "looks_for": "A module that has code and no Option Explicit statement.",
         })),
         "{rules:?}"
@@ -119,12 +120,38 @@ fn help_rules_under_json_also_carries_the_table_as_text() {
     let mut lines = text.lines();
     assert_eq!(
         lines.next().unwrap().split_whitespace().collect::<Vec<_>>(),
-        ["RULE", "HOST", "LOOKS", "FOR"]
+        ["RULE", "HOST", "REWRITE", "LOOKS", "FOR"]
     );
     let listed: Vec<&str> = lines
         .map(|row| row.split_whitespace().next().unwrap())
         .collect();
     assert_eq!(listed, ids());
+}
+
+#[test]
+fn the_rewrite_column_says_yes_for_each_rule_rewrite_takes_in_both_shapes() {
+    let rows = text(&help_rules(TSV)).to_owned();
+    let yes: Vec<&str> = rows
+        .lines()
+        .filter(|row| row.split('\t').nth(2) == Some("yes"))
+        .map(|row| row.split('\t').next().unwrap())
+        .collect();
+    assert_eq!(yes, ["select-then-selection"]);
+    assert!(
+        rows.lines()
+            .all(|row| matches!(row.split('\t').nth(2), Some("yes" | "no"))),
+        "{rows}"
+    );
+
+    let body = json(&help_rules(JSON));
+    let yes: Vec<&str> = body["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|rule| rule["rewrite"] == true)
+        .map(|rule| rule["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(yes, ["select-then-selection"]);
 }
 
 #[test]

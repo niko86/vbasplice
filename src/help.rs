@@ -8,7 +8,7 @@
 
 use crate::envelope::SCHEMA_VERSION;
 use crate::error::{EXIT_SUCCESS, ErrorCode};
-use crate::language::Rule;
+use crate::language::{Refusal, Rule};
 
 /// A subject the `help` verb can explain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,7 +18,8 @@ pub enum Topic {
     Json,
     /// The frozen exit-code table.
     ExitCodes,
-    /// Every rule `lint` has: its id, its host and what it looks for.
+    /// Every rule `lint` has: its id, its host, whether `rewrite` has a
+    /// rewrite for it, and what it looks for.
     Rules,
 }
 
@@ -40,7 +41,10 @@ impl Topic {
         match self {
             Topic::Json => "The JSON envelope, and what may change about it",
             Topic::ExitCodes => "The frozen exit-code table",
-            Topic::Rules => "Every rule of lint: its id, its host and what it looks for",
+            Topic::Rules => {
+                "Every rule of lint: its id, its host, whether it has a rewrite, and what it \
+                 looks for"
+            }
         }
     }
 
@@ -63,6 +67,9 @@ impl Topic {
 
 /// The envelope and the policy that governs it.
 fn json() -> String {
+    let refusals: String = Refusal::ALL
+        .map(|refusal| format!("  {}\n{}\n", refusal.id(), indented(refusal.sentence())))
+        .concat();
     format!(
         "THE JSON ENVELOPE
 
@@ -129,8 +136,45 @@ WHAT LINT ANSWERS
               a VBA project given on its own. No finding of a rule named here
               says nothing about the source. Without --json each is a row
               after the findings, with its id, no module and no lines.
-"
+
+WHAT REWRITE ANSWERS
+
+  module      The module rewritten: its Unicode name, or its name if it has
+              none.
+  source      Its whole source as get prints it, with each finding that was
+              rewritten rewritten. Every byte outside the rewritten statements
+              is as it was. Without --json, the answer is this source alone.
+  rules_not_run
+              As for lint. Without --json each is a warning on stderr, and the
+              source is printed without that rule's rewrite.
+  findings    One member for each finding of the rules named, in the order
+              lint gives them.
+  rule        The rule's id.
+  first_line  The first line of the finding, in the source as it was.
+  last_line   Its last line, counted the same way.
+  rewritten   true when the finding was rewritten.
+  refusal     null when it was rewritten, and otherwise why not, as one of
+              these ids, which never change once released. Where several
+              hold, the first in this list is given:
+
+{refusals}"
     )
+}
+
+/// `text` wrapped to 78 columns under an indent of 14, as the fields of the
+/// json topic are laid out.
+fn indented(text: &str) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split(' ') {
+        match lines.last_mut() {
+            Some(line) if line.len() + 1 + word.len() <= 78 => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(format!("{:14}{word}", "")),
+        }
+    }
+    lines.join("\n")
 }
 
 /// The frozen table, built from the codes themselves.
@@ -168,15 +212,30 @@ wrong.
 /// themselves. Nothing is said around the rows, so that the text carries
 /// what the rows carry and no more.
 fn rules() -> String {
-    let rows = Rule::ALL.map(|rule| [rule.id(), rule.about(), rule.looks_for()]);
+    let rows = Rule::ALL.map(|rule| {
+        [
+            rule.id(),
+            rule.about(),
+            yes_no(rule.has_rewrite()),
+            rule.looks_for(),
+        ]
+    });
     let width = |column: usize, head: &str| {
         rows.iter()
             .map(|row| row[column].len())
             .fold(head.len(), usize::max)
     };
-    let (id, host) = (width(0, "RULE"), width(1, "HOST"));
-    std::iter::once(["RULE", "HOST", "LOOKS FOR"])
+    let (id, host, rewrite) = (width(0, "RULE"), width(1, "HOST"), width(2, "REWRITE"));
+    std::iter::once(["RULE", "HOST", "REWRITE", "LOOKS FOR"])
         .chain(rows)
-        .map(|[a, b, c]| format!("{a:<id$}  {b:<host$}  {c}\n"))
+        .map(|[a, b, c, d]| format!("{a:<id$}  {b:<host$}  {c:<rewrite$}  {d}\n"))
         .collect()
+}
+
+/// `yes` or `no`, as a column of rows says a flag.
+pub(crate) fn yes_no(flag: bool) -> &'static str {
+    match flag {
+        true => "yes",
+        false => "no",
+    }
 }

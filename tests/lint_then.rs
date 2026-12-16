@@ -75,14 +75,14 @@ fn help_rules_lists_both_as_about_excel() {
     let rows: Vec<&str> = text.lines().collect();
     assert!(
         rows.contains(
-            &"select-then-selection\texcel\tA statement that ends in .Select, followed by a \
+            &"select-then-selection\texcel\tyes\tA statement that ends in .Select, followed by a \
               statement on Selection."
         ),
         "{rows:?}"
     );
     assert!(
         rows.contains(
-            &"activate-then-unqualified\texcel\tA statement that selects or activates a \
+            &"activate-then-unqualified\texcel\tno\tA statement that selects or activates a \
               sheet, followed by one that uses a bare Range or Cells."
         ),
         "{rows:?}"
