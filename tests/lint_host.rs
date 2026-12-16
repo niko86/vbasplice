@@ -416,16 +416,16 @@ fn help_rules_lists_the_two_rules_as_about_excel() {
 
     let rows: Vec<&str> = text(&rendered).lines().collect();
     assert!(
-        rows.contains(&"activecell-use\texcel\tA statement that uses ActiveCell."),
+        rows.contains(&"activecell-use\texcel\tno\tA statement that uses ActiveCell."),
         "{rows:?}"
     );
     assert!(
-        rows.contains(&"copy-paste-special\texcel\tA statement that calls .PasteSpecial."),
+        rows.contains(&"copy-paste-special\texcel\tno\tA statement that calls .PasteSpecial."),
         "{rows:?}"
     );
     assert!(
         rows.contains(
-            &"integer-declared\tlanguage\tA statement that declares something As Integer."
+            &"integer-declared\tlanguage\tno\tA statement that declares something As Integer."
         ),
         "{rows:?}"
     );

@@ -198,6 +198,50 @@ pub enum Command {
         host: Option<Host>,
     },
 
+    /// Print a module's source with the findings of the rules named
+    /// rewritten, in the shape put takes. Nothing is written: put writes it.
+    ///
+    /// Each finding of the rules named is rewritten, or refused with a
+    /// reason whose id never changes: under --json, findings gives each
+    /// one's lines in the source as it was, whether it was rewritten, and
+    /// its refusal. `vbasplice help json` lists the refusals. Every byte
+    /// outside the rewritten statements is left as it was, and a source with
+    /// nothing rewritten is printed as get prints it. Whatever is refused
+    /// exits 0.
+    ///
+    /// select-then-selection is the one rule with a rewrite so far: a range
+    /// selected only to be named by the statements after it is named by them
+    /// instead, and its select is deleted, where a later range selection in
+    /// the same procedure replaces it with control running straight between
+    /// them (ADR-0006). Every module of the project is read, for the
+    /// procedures it declares and the selection and sheet-activation events
+    /// it handles, and if one module's source does not decode from the
+    /// project's code page, nothing is answered. The host is settled as for
+    /// lint.
+    #[command(after_help = "Examples:\n  \
+                            vbasplice rewrite Book1.xlsm Module1 --rule select-then-selection \
+                            > Module1.bas\n  \
+                            vbasplice put Book1.xlsm Module1 Module1.bas")]
+    Rewrite {
+        /// The package (.xlsm, .xlsb, .docm, .pptm) or VBA project to read.
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+
+        /// The module, by its name, without regard to case.
+        #[arg(value_name = "MODULE")]
+        module: String,
+
+        /// Rewrite this rule's findings, by its id: one that has a rewrite,
+        /// as `vbasplice help rules` says. Give it again for each rule
+        /// wanted.
+        #[arg(long = "rule", value_name = "ID", value_parser = rewrite_rule(), required = true)]
+        rules: Vec<Rule>,
+
+        /// The host of a VBA project given on its own, as for lint.
+        #[arg(long, value_name = "HOST", value_parser = host())]
+        host: Option<Host>,
+    },
+
     /// Print the version of vbasplice.
     #[command(after_help = "Example:\n  vbasplice version --json")]
     Version,
@@ -227,6 +271,19 @@ fn scheme() -> impl TypedValueParser<Value = Scheme> {
 fn rule() -> impl TypedValueParser<Value = Rule> {
     PossibleValuesParser::new(
         Rule::ALL.map(|rule| PossibleValue::new(rule.id()).help(rule.looks_for())),
+    )
+    .map(|id| Rule::named(&id).expect("clap offers only the ids it was given"))
+}
+
+/// What `rewrite --rule` accepts: the ids of the rules that have a rewrite,
+/// so any other id, a rule's with no rewrite included, is clap's usage
+/// error.
+fn rewrite_rule() -> impl TypedValueParser<Value = Rule> {
+    PossibleValuesParser::new(
+        Rule::ALL
+            .into_iter()
+            .filter(|rule| rule.has_rewrite())
+            .map(|rule| PossibleValue::new(rule.id()).help(rule.looks_for())),
     )
     .map(|id| Rule::named(&id).expect("clap offers only the ids it was given"))
 }

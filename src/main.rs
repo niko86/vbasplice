@@ -60,6 +60,12 @@ fn run(command: Command) -> vbasplice::Result<vbasplice::Answer> {
             host,
             &rules,
         ),
+        Command::Rewrite {
+            file,
+            module,
+            rules,
+            host,
+        } => answer::rewrite(vbasplice::open(&read(&file)?)?, &module, host, &rules),
         Command::Put {
             file,
             module,
