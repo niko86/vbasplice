@@ -55,7 +55,7 @@ pub(super) fn resume_next_unrestored(
 
 /// Whether `statement` holds an `On Error GoTo` that ends a `Resume Next`:
 /// one to `0` or to a label, and not to `-1`.
-fn restores(statement: &Statement<'_>) -> bool {
+pub(super) fn restores(statement: &Statement<'_>) -> bool {
     statement
         .after(&["On", "Error", "GoTo"])
         .is_some_and(|target| target.first().is_some_and(|&first| first != "-"))
@@ -277,7 +277,7 @@ fn special(word: &Token<'_>, text: &str) -> bool {
 
 /// The length in tokens of the parenthesised argument list `words` starts
 /// with, to the `)` that closes it, if it starts with one.
-fn argument_list(words: &[Token<'_>]) -> Option<usize> {
+pub(super) fn argument_list(words: &[Token<'_>]) -> Option<usize> {
     if !special(words.first()?, "(") {
         return None;
     }

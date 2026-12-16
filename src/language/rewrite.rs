@@ -1,0 +1,462 @@
+//! The rewrite: a source with each finding of the rules wanted either
+//! rewritten or refused, for a reason whose id does not change.
+//!
+//! A rewrite is a set of edits, each a byte range of the source and what
+//! takes its place, applied once and never overlapping. No token is
+//! rendered again, so every byte outside the rewritten statements is the
+//! source's own. When a finding may be rewritten is ADR-0006: the rule's own
+//! rewrite says which of its conditions fails.
+//!
+//! The layer is told two facts about the project beside the source, as plain
+//! values ([`ProjectFacts`]): it still knows only text (ADR-0004).
+
+use std::ops::Range;
+
+use super::statements::{self, Statement};
+use super::then;
+use super::tokens::{self, Kind, Token};
+use super::{Finding, Host, Rule, select};
+
+/// Why a finding was not rewritten. The ids are frozen once released.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Refusal {
+    /// Nothing later in the procedure replaces what the statement selects or
+    /// activates.
+    KeptLast,
+    /// Control does not run straight to the statement that replaces it.
+    ControlFlow,
+    /// Code elsewhere could run between, and see what it selected.
+    Call,
+    /// An `On Error Resume Next` is in force between.
+    ResumeNextInForce,
+    /// The project handles a selection or sheet-activation event.
+    EventHandler,
+    /// Something between reads active state the rewrite does not qualify.
+    ActiveStateRead,
+    /// What is selected is not seen to be a range that stays the same cells.
+    UnstableRange,
+    /// The sheet is not one the rewrite can name wherever it is written.
+    UnsupportedSheet,
+}
+
+impl Refusal {
+    /// Every refusal, in the order a rewrite tries its conditions.
+    pub const ALL: [Refusal; 8] = [
+        Refusal::KeptLast,
+        Refusal::ControlFlow,
+        Refusal::Call,
+        Refusal::ResumeNextInForce,
+        Refusal::EventHandler,
+        Refusal::ActiveStateRead,
+        Refusal::UnstableRange,
+        Refusal::UnsupportedSheet,
+    ];
+
+    /// The refusal's id, frozen once released.
+    pub fn id(self) -> &'static str {
+        match self {
+            Refusal::KeptLast => "kept-last",
+            Refusal::ControlFlow => "control-flow",
+            Refusal::Call => "call",
+            Refusal::ResumeNextInForce => "resume-next-in-force",
+            Refusal::EventHandler => "event-handler",
+            Refusal::ActiveStateRead => "active-state-read",
+            Refusal::UnstableRange => "unstable-range",
+            Refusal::UnsupportedSheet => "unsupported-sheet",
+        }
+    }
+
+    /// What the refusal says: one sentence, fixed, that never quotes the
+    /// source.
+    pub fn sentence(self) -> &'static str {
+        match self {
+            Refusal::KeptLast => {
+                "Nothing later in the procedure replaces what this statement selects or \
+                 activates, so it is kept: it is what the procedure leaves behind."
+            }
+            Refusal::ControlFlow => {
+                "Control does not run straight from this statement to the one that replaces \
+                 it: a loop's edge, a label, a jump, an If, a Select Case, a conditional \
+                 compilation line or a sheet's activation stands between them."
+            }
+            Refusal::Call => {
+                "Between this statement and the one that replaces it, a procedure of the \
+                 project is named, or Application.Run, CallByName or RaiseEvent is used, so \
+                 code elsewhere could see what it selected."
+            }
+            Refusal::ResumeNextInForce => {
+                "An On Error Resume Next is in force between this statement and the one \
+                 that replaces it, so a statement that failed silently could start doing \
+                 something."
+            }
+            Refusal::EventHandler => {
+                "The project handles a selection or sheet-activation event, and the handler \
+                 would stop running where a select or an activation is removed."
+            }
+            Refusal::ActiveStateRead => {
+                "Something between this statement and the one that replaces it reads the \
+                 selection, the active cell, the active sheet or the active window, which \
+                 the rewrite would leave elsewhere."
+            }
+            Refusal::UnstableRange => {
+                "What is selected is not seen to be a range that means the same cells \
+                 wherever it is written: it reads the active state or a variable assigned \
+                 before the next selection, or it may be no range at all."
+            }
+            Refusal::UnsupportedSheet => {
+                "The sheet is not given by Sheets(...) or Worksheets(...) with one literal \
+                 argument, so written elsewhere it could name another sheet."
+            }
+        }
+    }
+}
+
+/// What a rewrite is told about the project its source belongs to: two
+/// plain facts, gathered from every module's source by whoever reads them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProjectFacts {
+    /// The name of every procedure the project declares, in every module,
+    /// the one rewritten included, without its type suffix.
+    pub procedures: Vec<String>,
+    /// Whether the project holds a selection or sheet-activation event
+    /// handler: see [`ProjectFacts::of`].
+    pub event_handler: bool,
+}
+
+/// The events whose handler a removed select or activation would stop
+/// running: a worksheet's, and a workbook's or the application's for any
+/// sheet.
+const EVENTS: [&str; 6] = [
+    "SelectionChange",
+    "Activate",
+    "Deactivate",
+    "SheetSelectionChange",
+    "SheetActivate",
+    "SheetDeactivate",
+];
+
+impl ProjectFacts {
+    /// The facts of a project whose modules' sources are `sources`.
+    ///
+    /// A procedure is a handler of an event where the part of its name after
+    /// the last `_` is the event's name, without regard to case: an event
+    /// procedure is named for its object and its event, joined by `_`
+    /// ([MS-VBAL] 5.3.1.10). That takes `App_SheetActivate`, where `App` is
+    /// a variable declared `WithEvents`, as well as `Worksheet_Activate`.
+    /// It also takes the `Activate` and `Deactivate` of a form or a
+    /// workbook, which are no sheet's, and a procedure of the project's own
+    /// that happens to be named so: those refuse more than they need to.
+    /// It misses a handler set up by name, outside the language, such as
+    /// through an `OnKey` or `OnTime` string.
+    pub fn of<'a>(sources: impl IntoIterator<Item = &'a str>) -> ProjectFacts {
+        let mut procedures = Vec::new();
+        for source in sources {
+            let tokens = tokens::tokenize(source);
+            let statements = statements::read(&tokens);
+            for procedure in statements::procedures(&statements) {
+                procedures.extend(declared(&statements[procedure.start]).map(str::to_owned));
+            }
+        }
+        let event_handler = procedures.iter().any(|name| {
+            name.rsplit_once('_').is_some_and(|(_, event)| {
+                EVENTS.iter().any(|known| event.eq_ignore_ascii_case(known))
+            })
+        });
+        ProjectFacts {
+            procedures,
+            event_handler,
+        }
+    }
+
+    /// Whether `name` is a procedure's of the project: without regard to
+    /// case ([MS-VBAL] 3.3.5) or to a type suffix.
+    pub(super) fn declares(&self, name: &str) -> bool {
+        let name = without_suffix(name);
+        self.procedures
+            .iter()
+            .any(|declared| declared.eq_ignore_ascii_case(name))
+    }
+}
+
+/// The name a procedure's declaration gives it, without its type suffix:
+/// the word after `Sub` or `Function`, or after `Property` and its kind.
+fn declared<'a>(declaration: &Statement<'a>) -> Option<&'a str> {
+    let words = declaration.words();
+    let at = words.iter().position(|word| {
+        ["Sub", "Function", "Property"]
+            .iter()
+            .any(|keyword| statements::is(word, keyword))
+    })?;
+    let skip = match statements::is(&words[at], "Property") {
+        true => 2,
+        false => 1,
+    };
+    words
+        .get(at + skip)
+        .filter(|word| word.kind == Kind::Identifier)
+        .map(|word| without_suffix(word.text))
+}
+
+/// `name` without the type suffix it may end in ([MS-VBAL] 3.3.5.3).
+fn without_suffix(name: &str) -> &str {
+    name.strip_suffix(['%', '&', '^', '!', '#', '@', '$'])
+        .unwrap_or(name)
+}
+
+/// What became of one finding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Outcome {
+    /// The finding, as `findings` gives it, in the source as it was given.
+    pub finding: Finding,
+    /// Why it was not rewritten, or `None` where it was.
+    pub refusal: Option<Refusal>,
+}
+
+/// A source with the findings of the rules wanted rewritten.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rewritten {
+    /// The source, rewritten; the source as it was given where nothing was.
+    pub source: String,
+    /// Each finding of the rules wanted that have a rewrite, in the order
+    /// `findings` gives them, with what became of it.
+    pub outcomes: Vec<Outcome>,
+    /// The rules wanted that were not run for want of their host, as
+    /// `findings` names them.
+    pub not_run: Vec<Rule>,
+}
+
+/// The layer's rewrite entry point: `source` with each finding of the rules
+/// in `rules` that have a rewrite either rewritten or refused, where the
+/// source runs in `host` and belongs to a project of which `project` is
+/// true.
+///
+/// A rule is run, or not run for want of its host, as [`findings`] decides:
+/// those not run are named and their findings are not looked for. A rule
+/// wanted that has no rewrite gives no outcome.
+///
+/// [`findings`]: super::findings
+pub fn rewrite(
+    source: &str,
+    host: Option<Host>,
+    rules: &[Rule],
+    project: &ProjectFacts,
+) -> Rewritten {
+    let not_run = super::findings("", host, rules).not_run;
+    let tokens = tokens::tokenize(source);
+    let statements = statements::read(&tokens);
+    let procedures = statements::procedures(&statements);
+    let text = Text {
+        source,
+        tokens: &tokens,
+    };
+    let mut outcomes = Vec::new();
+    let mut edits = Vec::new();
+    let wanted = Rule::SelectThenSelection;
+    if rules.contains(&wanted) && !not_run.contains(&wanted) {
+        for at in then::select_then_selection_at(&statements, &procedures) {
+            let procedure = procedures
+                .iter()
+                .find(|procedure| procedure.contains(&at))
+                .expect("a finding is inside a procedure");
+            let refusal = match select::rewrite(&text, &statements, procedure, at, project) {
+                Ok(found) => {
+                    edits.extend(found);
+                    None
+                }
+                Err(refusal) => Some(refusal),
+            };
+            let finding = Finding {
+                rule: wanted,
+                first_line: statements[at].first_line,
+                last_line: statements[at + 1].last_line,
+            };
+            outcomes.push(Outcome { finding, refusal });
+        }
+    }
+    // As `findings` orders them: stable, so the order of the rules stays.
+    outcomes.sort_by_key(|outcome| (outcome.finding.first_line, outcome.finding.last_line));
+    Rewritten {
+        source: apply(source, edits),
+        outcomes,
+        not_run,
+    }
+}
+
+/// One edit: a byte range of the source, and the text that takes its place,
+/// which is a slice of the same source or nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Edit<'a> {
+    span: Range<usize>,
+    text: &'a str,
+}
+
+/// `source` with `edits` made.
+///
+/// No two edits may overlap. A rewrite makes each finding's edits on its own
+/// statements, and two findings share a statement only where one's select is
+/// the other's replacing select; the first then edits that statement only
+/// where it begins with `Selection`, and the second refuses such a select.
+/// So an overlap is a fault here, and is never written out.
+fn apply(source: &str, mut edits: Vec<Edit<'_>>) -> String {
+    edits.sort_by_key(|edit| edit.span.start);
+    let mut out = String::with_capacity(source.len());
+    let mut at = 0;
+    for edit in edits {
+        assert!(edit.span.start >= at, "a rewrite's edits overlap");
+        out.push_str(&source[at..edit.span.start]);
+        out.push_str(edit.text);
+        at = edit.span.end;
+    }
+    out.push_str(&source[at..]);
+    out
+}
+
+/// A source and its tokens, for finding where a statement stands in the
+/// bytes.
+pub(super) struct Text<'s, 'a> {
+    source: &'a str,
+    tokens: &'s [Token<'a>],
+}
+
+impl<'a> Text<'_, 'a> {
+    /// Where `token`, a slice of the source, starts in it.
+    fn offset(&self, token: &Token<'a>) -> usize {
+        token.text.as_ptr().addr() - self.source.as_ptr().addr()
+    }
+
+    /// The index of `token`, one of the source's, among the tokens.
+    fn index(&self, token: &Token<'a>) -> usize {
+        let offset = self.offset(token);
+        self.tokens
+            .partition_point(|other| self.offset(other) < offset)
+    }
+
+    /// Where the token at `index` starts, or the source's end past the last.
+    fn start(&self, index: usize) -> usize {
+        self.tokens
+            .get(index)
+            .map_or(self.source.len(), |token| self.offset(token))
+    }
+
+    /// The index of the first token from `from` on that is neither
+    /// whitespace nor a line continuation, or the number of tokens.
+    fn skip(&self, from: usize) -> usize {
+        (from..self.tokens.len())
+            .find(|&at| !blank(&self.tokens[at]))
+            .unwrap_or(self.tokens.len())
+    }
+
+    /// The index of the last token before `before` that is neither
+    /// whitespace nor a line continuation.
+    fn skip_back(&self, before: usize) -> Option<usize> {
+        (0..before).rev().find(|&at| !blank(&self.tokens[at]))
+    }
+
+    /// Whether the token at `index` is the special token `text`.
+    fn special(&self, index: Option<usize>, text: &str) -> bool {
+        index
+            .and_then(|at| self.tokens.get(at))
+            .is_some_and(|token| then::special(token, text))
+    }
+
+    /// The first and last token indices of `statement`'s words.
+    fn ends(&self, statement: &Statement<'a>) -> (usize, usize) {
+        let words = statement.words();
+        (self.index(&words[0]), self.index(&words[words.len() - 1]))
+    }
+
+    /// Whether a `:` joins `statement` to one before it on its line.
+    pub(super) fn joined_before(&self, statement: &Statement<'a>) -> bool {
+        let (first, _) = self.ends(statement);
+        self.special(self.skip_back(first), ":")
+    }
+
+    /// Whether `statement` is a line label ([MS-VBAL] 5.4.1.1): a name that
+    /// begins its line, with a `:` after it. A name with a `:` after it
+    /// further in is a call: it is read as a label only where the line
+    /// begins with it, as VBA reads it.
+    pub(super) fn label(&self, statement: &Statement<'a>) -> bool {
+        let (first, last) = self.ends(statement);
+        first == last
+            && self.tokens[first].kind == Kind::Identifier
+            && self.special(Some(self.skip(first + 1)), ":")
+            && self
+                .skip_back(first)
+                .is_none_or(|at| self.tokens[at].kind == Kind::LineEnd)
+    }
+
+    /// The text of `words`, a run of one statement's words: from the first's
+    /// start to the last's end, as the source has it, with any whitespace
+    /// and line continuation between them.
+    pub(super) fn of(&self, words: &[Token<'a>]) -> &'a str {
+        let start = self.offset(&words[0]);
+        let last = &words[words.len() - 1];
+        &self.source[start..self.offset(last) + last.text.len()]
+    }
+
+    /// The edit that puts `text` in the place of `word`.
+    pub(super) fn replace(&self, word: &Token<'a>, text: &'a str) -> Edit<'a> {
+        let start = self.offset(word);
+        Edit {
+            span: start..start + word.text.len(),
+            text,
+        }
+    }
+
+    /// The edit that deletes `statement`.
+    ///
+    /// - Joined to the next by a `:`, it goes with that `:` and the
+    ///   whitespace after it.
+    /// - Else, joined to one before by a `:`, it goes with that `:` and the
+    ///   whitespace around it; whatever follows it stays.
+    /// - Else, with a `'` comment after it, it goes with the whitespace
+    ///   before the comment, which stays where the statement began.
+    /// - Else it goes alone.
+    ///
+    /// Then, where what is left of its lines is whitespace, the lines go
+    /// whole, each with its line ending: so a statement alone on its lines,
+    /// continued or not, goes with them.
+    pub(super) fn delete(&self, statement: &Statement<'a>) -> Edit<'a> {
+        let (first, last) = self.ends(statement);
+        let after = self.skip(last + 1);
+        let before = self.skip_back(first);
+        let (from, to) = if self.special(Some(after), ":") {
+            (first, self.skip(after + 1))
+        } else if self.special(before, ":") {
+            let kept = before.and_then(|colon| self.skip_back(colon));
+            (kept.map_or(0, |at| at + 1), last + 1)
+        } else if self
+            .tokens
+            .get(after)
+            .is_some_and(|token| token.kind == Kind::Comment)
+        {
+            (first, after)
+        } else {
+            (first, last + 1)
+        };
+        let line_end = |at: &usize| self.tokens[*at].kind == Kind::LineEnd;
+        let line_start = (0..from).rev().find(line_end).map_or(0, |at| at + 1);
+        let line_end = (to..self.tokens.len()).find(line_end);
+        let whitespace = |range: Range<usize>| {
+            self.tokens[range]
+                .iter()
+                .all(|token| token.kind == Kind::Whitespace)
+        };
+        let (from, to) = match whitespace(line_start..from)
+            && whitespace(to..line_end.unwrap_or(self.tokens.len()))
+        {
+            true => (line_start, line_end.map_or(self.tokens.len(), |at| at + 1)),
+            false => (from, to),
+        };
+        Edit {
+            span: self.start(from)..self.start(to),
+            text: "",
+        }
+    }
+}
+
+/// Whether `token` is whitespace or a line continuation, which stand between
+/// the words of a line.
+fn blank(token: &Token<'_>) -> bool {
+    matches!(token.kind, Kind::Whitespace | Kind::Continuation)
+}
