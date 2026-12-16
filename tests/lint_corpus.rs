@@ -10,10 +10,20 @@
 //! two modules are the same one where their fp2 fingerprints are, which is
 //! their name, their type and their source.
 //!
+//! It also rewrites every module as the `rewrite` verb would, with every rule
+//! that has a rewrite, and counts each rule's findings rewritten and refused
+//! by reason (issue #99, for the spec in #95), so that the next refusal to
+//! loosen is chosen from data. A rewrite depends on the facts of the module's
+//! project, gathered from all its modules, so here a module is counted once
+//! for each distinct pair of its fp2 fingerprint and those facts. A project
+//! with a source that cannot be read or does not decode is not rewritten, as
+//! the verb refuses it, and is counted.
+//!
 //! It fails on one thing: a source whose tokens do not concatenate back to
-//! it byte for byte, which is what a later rewrite stands on (ADR-0005). A
-//! finding is never a failure, and neither is a package that cannot be
-//! opened or a source that does not decode: each is counted and reported.
+//! it byte for byte, which is what a rewrite stands on (ADR-0005), whether
+//! the source is a module's as stored or as rewritten. A finding is never a
+//! failure, and neither is a refusal, a package that cannot be opened or a
+//! source that does not decode: each is counted and reported.
 //!
 //! The survey reports counts, and locates a source that is not its tokens by
 //! ordinals: the package's place among the packages walked, in order of
@@ -27,7 +37,9 @@
 //! itself is held by the other tests here, over directories of fixtures
 //! built in the temporary directory, on every machine. No real source can
 //! miss the round trip today, so those tests hand the survey a tokenizer
-//! that loses bytes, to hold what it reports and that it fails.
+//! that loses bytes, to hold what it reports and that it fails. The
+//! tokenizer handed in cuts only what the survey checks: the rewrite itself
+//! is the language layer's, as the verb's is.
 
 mod support;
 
@@ -37,7 +49,7 @@ use std::path::{Path, PathBuf};
 
 use support::fixture::{Host as Kind, Module, Package, Project};
 use vbasplice::fingerprint::{self, Scheme};
-use vbasplice::language::{self, Host, Rule};
+use vbasplice::language::{self, Host, ProjectFacts, Refusal, Rule};
 use vbasplice::{Opened, open};
 
 /// The variable naming the directory the corpus lives in. Unset is a machine
@@ -115,6 +127,27 @@ struct Survey {
     /// The distinct modules whose tokens do not concatenate back to their
     /// source.
     misses: Vec<Miss>,
+    /// The VBA projects not rewritten, as the `rewrite` verb refuses them: a
+    /// source in them could not be read or does not decode.
+    unrewritten: usize,
+    /// Each rule that has a rewrite, in the order of `Rule::ALL`.
+    rewrites: Vec<Rewrites>,
+    /// The distinct rewritten sources whose tokens do not concatenate back
+    /// to them. Only a source the rewrite changed is checked again.
+    rewritten_misses: Vec<Miss>,
+}
+
+/// What became of one rule's findings when rewritten, over the distinct
+/// pairs of a module and its project's facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Rewrites {
+    rule: Rule,
+    /// The distinct pairs with at least one of its findings.
+    modules: usize,
+    /// Its findings rewritten.
+    rewritten: usize,
+    /// Its findings refused, for each refusal of `Refusal::ALL` in order.
+    refused: [usize; Refusal::ALL.len()],
 }
 
 /// What one rule found over the distinct modules.
@@ -149,6 +182,16 @@ impl Survey {
             .find(|count| count.rule.id() == id)
             .map(|count| (count.findings, count.modules))
     }
+
+    /// For the rule with this id, the distinct pairs of a module and its
+    /// project's facts with any of its findings, its findings rewritten, and
+    /// those refused for each refusal of `Refusal::ALL` in order.
+    fn rewrites(&self, id: &str) -> Option<(usize, usize, [usize; Refusal::ALL.len()])> {
+        self.rewrites
+            .iter()
+            .find(|count| count.rule.id() == id)
+            .map(|count| (count.modules, count.rewritten, count.refused))
+    }
 }
 
 /// Read every package under `root`, and run every rule its host lets run on
@@ -165,6 +208,16 @@ fn survey(root: &Path, tokens: Tokenizer) -> Survey {
                 modules: 0,
             })
             .collect(),
+        rewrites: Rule::ALL
+            .into_iter()
+            .filter(|rule| rule.has_rewrite())
+            .map(|rule| Rewrites {
+                rule,
+                modules: 0,
+                rewritten: 0,
+                refused: [0; Refusal::ALL.len()],
+            })
+            .collect(),
         ..Survey::default()
     };
     let mut found = Vec::new();
@@ -176,6 +229,7 @@ fn survey(root: &Path, tokens: Tokenizer) -> Survey {
     let mut undecoded = BTreeSet::new();
     // The fp2 fingerprints seen in a package of each host.
     let mut hosted = BTreeSet::new();
+    let mut rewritten = Rewritten::default();
     for (package, path) in found.iter().enumerate() {
         let opened = std::fs::read(path).map(|bytes| open(&bytes));
         let mut project = match opened {
@@ -197,19 +251,26 @@ fn survey(root: &Path, tokens: Tokenizer) -> Survey {
         // By the bytes of their names, as `fingerprint` orders them.
         let mut ordered: Vec<_> = modules.iter().collect();
         ordered.sort_by_key(|module| module.display_name().as_bytes());
+        // Every module's place, fp2 fingerprint and source, for the rewrite,
+        // which reads the whole project or none of it.
+        let mut sources = Vec::new();
+        let mut whole = true;
         for (place, module) in ordered.into_iter().enumerate() {
             survey.held += 1;
             let Ok(stored) = project.source(module) else {
                 survey.unread += 1;
+                whole = false;
                 continue;
             };
             let (name, module_type) = (module.display_name(), module.module_type());
             let source = modules.decode(&stored);
             if source.replaced {
                 undecoded.insert((name.to_owned(), module_type.as_str(), stored));
+                whole = false;
                 continue;
             }
             let fingerprint = fingerprint::module(Scheme::Fp2, name, module_type, &source.text);
+            sources.push((place, *fingerprint.as_bytes(), source.text.clone()));
             let new = fingerprinted.insert(*fingerprint.as_bytes());
             // A rule about a host is run only on that host's packages, so a
             // module is counted for it in the first package of that host to
@@ -236,23 +297,108 @@ fn survey(root: &Path, tokens: Tokenizer) -> Survey {
             survey.with_code += usize::from(has_code(&source.text));
             let rejoined = tokens(&source.text).concat();
             if rejoined != source.text {
-                let agree = rejoined
-                    .bytes()
-                    .zip(source.text.bytes())
-                    .take_while(|(token, stored)| token == stored)
-                    .count();
                 survey.misses.push(Miss {
                     package: package + 1,
                     module: place + 1,
-                    agree,
+                    agree: agree(&rejoined, &source.text),
                     bytes: source.text.len(),
                 });
             }
+        }
+        match whole {
+            true => rewrite(&mut survey, &mut rewritten, package, host, &sources, tokens),
+            false => survey.unrewritten += 1,
         }
     }
     survey.distinct = fingerprinted.len();
     survey.undecoded = undecoded.len();
     survey
+}
+
+/// A project's facts as a rewrite reads them: the names of its procedures
+/// without regard to case or order, and whether it handles an event.
+type Facts = (BTreeSet<String>, bool);
+
+/// What has been rewritten already, so that each pair of a module's fp2
+/// fingerprint and its project's facts is counted once for each rule, and
+/// each source rewritten under them is checked once for each host, which
+/// says which rules run.
+#[derive(Default)]
+struct Rewritten {
+    counted: BTreeSet<([u8; 32], Facts, &'static str)>,
+    checked: BTreeSet<([u8; 32], Facts, Option<&'static str>)>,
+}
+
+/// Rewrite every module of one project, `sources` by their place, fp2
+/// fingerprint and text, as the `rewrite` verb would: with every rule that
+/// has a rewrite, for the package's `host`, and with the facts gathered from
+/// all of them. Count each rule's outcomes, and check that each rewritten
+/// source is its tokens.
+fn rewrite(
+    survey: &mut Survey,
+    seen: &mut Rewritten,
+    package: usize,
+    host: Option<Host>,
+    sources: &[(usize, [u8; 32], String)],
+    tokens: Tokenizer,
+) {
+    let wanted: Vec<Rule> = survey.rewrites.iter().map(|count| count.rule).collect();
+    let facts = ProjectFacts::of(sources.iter().map(|(_, _, text)| text.as_str()));
+    let key: Facts = (
+        facts
+            .procedures
+            .iter()
+            .map(|name| name.to_ascii_lowercase())
+            .collect(),
+        facts.event_handler,
+    );
+    for (place, fingerprint, source) in sources {
+        let rewritten = language::rewrite(source, host, &wanted, &facts);
+        for count in &mut survey.rewrites {
+            let rule = count.rule;
+            if rewritten.not_run.contains(&rule)
+                || !seen.counted.insert((*fingerprint, key.clone(), rule.id()))
+            {
+                continue;
+            }
+            let its = rewritten.outcomes.iter().filter(|o| o.finding.rule == rule);
+            count.modules += usize::from(its.clone().next().is_some());
+            for outcome in its {
+                match outcome.refusal {
+                    None => count.rewritten += 1,
+                    Some(refusal) => {
+                        let at = Refusal::ALL.iter().position(|r| *r == refusal);
+                        count.refused[at.expect("every refusal is in Refusal::ALL")] += 1;
+                    }
+                }
+            }
+        }
+        if rewritten.source == *source
+            || !seen
+                .checked
+                .insert((*fingerprint, key.clone(), host.map(Host::as_str)))
+        {
+            continue;
+        }
+        let rejoined = tokens(&rewritten.source).concat();
+        if rejoined != rewritten.source {
+            survey.rewritten_misses.push(Miss {
+                package: package + 1,
+                module: place + 1,
+                agree: agree(&rejoined, &rewritten.source),
+                bytes: rewritten.source.len(),
+            });
+        }
+    }
+}
+
+/// How many bytes from their start `rejoined` and `source` agree for.
+fn agree(rejoined: &str, source: &str) -> usize {
+    rejoined
+        .bytes()
+        .zip(source.bytes())
+        .take_while(|(token, stored)| token == stored)
+        .count()
 }
 
 /// The extensions of the packages the survey reads, in any case. One with no
@@ -316,23 +462,32 @@ fn has_code(source: &str) -> bool {
 }
 
 /// Whether the survey passes: it fails on a source that is not its tokens,
-/// and on nothing else. The failure says where by ordinals, as the report
-/// does.
+/// as stored or as rewritten, and on nothing else. The failure says where by
+/// ordinals, as the report does.
 fn verdict(survey: &Survey) -> Result<(), String> {
-    if survey.misses.is_empty() {
-        return Ok(());
+    let failures: Vec<String> = [
+        ("sources'", &survey.misses),
+        ("rewritten sources'", &survey.rewritten_misses),
+    ]
+    .into_iter()
+    .filter(|(_, misses)| !misses.is_empty())
+    .map(|(whose, misses)| {
+        let places: Vec<String> = misses
+            .iter()
+            .map(|miss| format!("package {}, module {}", miss.package, miss.module))
+            .collect();
+        format!(
+            "{} {whose} tokens do not concatenate back to them, each a module of a package \
+             by its place: {}",
+            places.len(),
+            places.join("; ")
+        )
+    })
+    .collect();
+    match failures.is_empty() {
+        true => Ok(()),
+        false => Err(failures.join("\n")),
     }
-    let places: Vec<String> = survey
-        .misses
-        .iter()
-        .map(|miss| format!("package {}, module {}", miss.package, miss.module))
-        .collect();
-    Err(format!(
-        "{} sources' tokens do not concatenate back to them, each a module of a package \
-         by its place: {}",
-        places.len(),
-        places.join("; ")
-    ))
 }
 
 /// The survey as text: counts, then each source that is not its tokens, by
@@ -377,19 +532,52 @@ fn report(survey: &Survey) -> String {
             count.modules
         );
     }
+    misses(&mut out, "sources'", &survey.misses);
     let _ = writeln!(
         out,
-        "{} sources' tokens do not concatenate back to them",
-        survey.misses.len()
+        "{} VBA projects are not rewritten, as the rewrite verb refuses them: a source in \
+         them could not be read or does not decode\n\
+         findings of each rule with a rewrite, rewritten or refused by reason, over the \
+         distinct pairs of a module's fp2 fingerprint and its project's facts: the names of \
+         the procedures the project declares, and whether it handles a selection or \
+         sheet-activation event",
+        survey.unrewritten
     );
-    for miss in &survey.misses {
+    for count in &survey.rewrites {
+        let _ = writeln!(
+            out,
+            "  {}, found in {} distinct pairs of a module and its project's facts\n    \
+             {:<26} {:>8}\n    {:<26} {:>8}",
+            count.rule.id(),
+            count.modules,
+            "outcome",
+            "findings",
+            "rewritten",
+            count.rewritten
+        );
+        for (refusal, refused) in Refusal::ALL.into_iter().zip(count.refused) {
+            let _ = writeln!(out, "    {:<26} {:>8}", refusal.id(), refused);
+        }
+    }
+    misses(&mut out, "rewritten sources'", &survey.rewritten_misses);
+    out
+}
+
+/// The count of `misses`, sources whose tokens do not concatenate back to
+/// them, then each by ordinals.
+fn misses(out: &mut String, whose: &str, misses: &[Miss]) {
+    let _ = writeln!(
+        out,
+        "{} {whose} tokens do not concatenate back to them",
+        misses.len()
+    );
+    for miss in misses {
         let _ = writeln!(
             out,
             "  package {}, module {}: the tokens agree for the first {} of {} bytes",
             miss.package, miss.module, miss.agree, miss.bytes
         );
     }
-    out
 }
 
 /// A directory of fixtures, built in the temporary directory and removed
@@ -706,5 +894,183 @@ fn a_module_has_code_where_a_line_is_not_blank_a_comment_an_attribute_or_an_opti
         "' a note that ends in_\r\nx = 1\r\n",
     ] {
         assert!(has_code(source), "{source:?}");
+    }
+}
+
+const STS: &str = "select-then-selection";
+
+/// Two selects of a range, each used through `Selection`: the first is
+/// replaced by the second, which is the last of its procedure. 162 bytes;
+/// rewritten, 140, with `Range("A1").Value = 1` from byte 59 to byte 80.
+fn stint() -> Module {
+    Module::procedural("Stint").source(
+        "Attribute VB_Name = \"Stint\"\r\nOption Explicit\r\nSub A()\r\n    \
+         Range(\"A1\").Select\r\n    Selection.Value = 1\r\n    Range(\"B1\").Select\r\n    \
+         Selection.Value = 2\r\nEnd Sub\r\n",
+    )
+}
+
+/// A sheet's module that handles its selection changing.
+fn ruff() -> Module {
+    Module::document("Ruff").source(
+        "Attribute VB_Name = \"Ruff\"\r\nOption Explicit\r\nPrivate Sub \
+         Worksheet_SelectionChange(ByVal Target As Range)\r\nEnd Sub\r\n",
+    )
+}
+
+/// An Excel package whose project holds `modules`.
+fn excel(modules: impl IntoIterator<Item = Module>) -> Vec<u8> {
+    let project = modules
+        .into_iter()
+        .fold(Project::new(), |project, module| project.module(module));
+    Package::new(project.build()).build()
+}
+
+#[test]
+fn a_module_is_rewritten_once_for_each_distinct_set_of_its_projects_facts() {
+    let word = Package::new(Project::new().module(stint()).build())
+        .host(Kind::Docm)
+        .build();
+    let directory = FixtureDirectory::new("rewrites");
+    directory
+        // Stint alone: its project declares A and handles no event.
+        .put("A.xlsm", &excel([stint()]))
+        // The same module with the same facts.
+        .put("B.xlsm", &excel([stint()]))
+        // Kestrel declares an A of its own, so the facts are still the same.
+        .put("C.xlsm", &excel([kestrel(), stint()]))
+        // Ruff handles an event, so these facts are new.
+        .put("D.xlsm", &excel([ruff(), stint()]))
+        // The rule is about Excel, and not run on a Word package's module.
+        .put("E.docm", &word);
+
+    let survey = survey(&directory.0, language::tokens);
+
+    // In A, the first select is rewritten and the second kept as the last.
+    // In D, the first is refused for Ruff's handler, and the second is kept.
+    assert_eq!(survey.rewrites(STS), Some((2, 1, [2, 0, 0, 0, 1, 0, 0, 0])));
+    // Every rule with a rewrite has its table, and no other rule has one.
+    let with: Vec<Rule> = survey.rewrites.iter().map(|count| count.rule).collect();
+    let expected: Vec<Rule> = Rule::ALL
+        .into_iter()
+        .filter(|rule| rule.has_rewrite())
+        .collect();
+    assert_eq!(with, expected);
+    // What lint finds is counted as it always was: Stint once, by fp2.
+    assert_eq!(survey.rule(STS), Some((2, 1)));
+    assert_eq!(survey.unrewritten, 0);
+    assert_eq!(survey.rewritten_misses, []);
+    assert_eq!(verdict(&survey), Ok(()));
+}
+
+#[test]
+fn a_project_with_a_source_that_does_not_decode_is_counted_and_not_rewritten() {
+    let knot = Module::procedural("Knot").source_bytes(b"Sub B()\r\n' a\xFFb\r\nEnd Sub\r\n");
+    let undecoded = Package::new(
+        Project::new()
+            .code_page(65001)
+            .module(knot)
+            .module(stint())
+            .build(),
+    )
+    .build();
+    let directory = FixtureDirectory::new("unrewritten");
+    directory
+        .put("A.xlsm", &undecoded)
+        .put("B.xlsm", &excel([ruff(), stint()]));
+
+    let survey = survey(&directory.0, language::tokens);
+
+    assert_eq!(survey.unrewritten, 1);
+    // Only B's Stint: its first select refused for Ruff's handler, and its
+    // second kept as the last.
+    assert_eq!(survey.rewrites(STS), Some((1, 0, [1, 0, 0, 0, 1, 0, 0, 0])));
+    // Lint reads Stint where it decodes, as it always did.
+    assert_eq!(survey.rule(STS), Some((2, 1)));
+    assert_eq!(verdict(&survey), Ok(()));
+}
+
+/// A tokenizer that loses everything from a `").Value`, which only the
+/// rewrite of [`stint`] writes.
+fn lossy_rewritten(source: &str) -> Vec<&str> {
+    match source.find("\").Value") {
+        Some(at) => vec![&source[..at]],
+        None => vec![source],
+    }
+}
+
+#[test]
+fn a_rewritten_source_that_is_not_its_tokens_is_found_by_ordinals_once_and_fails() {
+    let directory = FixtureDirectory::new("rewritten-misses");
+    directory
+        .put("A.xlsm", &excel([heron(), stint()]))
+        .put("B.xlsm", &excel([heron(), stint()]));
+
+    let survey = survey(&directory.0, lossy_rewritten);
+
+    // Every source as stored is its tokens.
+    assert_eq!(survey.misses, []);
+    // Stint, second of the first package's modules, as rewritten.
+    assert_eq!(
+        survey.rewritten_misses,
+        [Miss {
+            package: 1,
+            module: 2,
+            agree: 68,
+            bytes: 140
+        }]
+    );
+    assert_eq!(
+        verdict(&survey),
+        Err(
+            "1 rewritten sources' tokens do not concatenate back to them, each a module of \
+             a package by its place: package 1, module 2"
+                .to_owned()
+        )
+    );
+}
+
+#[test]
+fn the_report_gives_each_rule_with_a_rewrite_a_table_of_counts_and_no_name_or_fact() {
+    let directory = FixtureDirectory::new("rewrite-report");
+    directory
+        .put("A.xlsm", &excel([stint()]))
+        .put("Wren/D.xlsm", &excel([ruff(), stint()]));
+
+    let report = report(&survey(&directory.0, lossy_rewritten));
+
+    let table = "\
+0 VBA projects are not rewritten, as the rewrite verb refuses them: a source in them could \
+not be read or does not decode
+findings of each rule with a rewrite, rewritten or refused by reason, over the distinct \
+pairs of a module's fp2 fingerprint and its project's facts: the names of the procedures \
+the project declares, and whether it handles a selection or sheet-activation event
+  select-then-selection, found in 2 distinct pairs of a module and its project's facts
+    outcome                    findings
+    rewritten                         1
+    kept-last                         2
+    control-flow                      0
+    call                              0
+    resume-next-in-force              0
+    event-handler                     1
+    active-state-read                 0
+    unstable-range                    0
+    unsupported-sheet                 0
+1 rewritten sources' tokens do not concatenate back to them
+  package 1, module 1: the tokens agree for the first 68 of 140 bytes
+";
+    assert!(report.ends_with(table), "the report ends:\n{report}");
+    let root = directory.0.to_string_lossy().into_owned();
+    for name in [
+        "Stint",
+        "Ruff",
+        "Wren",
+        "Worksheet_SelectionChange",
+        "SelectionChange",
+        "A1",
+        root.as_str(),
+        "vbasplice-lint",
+    ] {
+        assert!(!report.contains(name), "{name} is in:\n{report}");
     }
 }
