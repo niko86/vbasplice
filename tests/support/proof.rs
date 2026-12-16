@@ -8,7 +8,8 @@
 //! case, [`write`] puts literal sources into its `ThisWorkbook`, `Sheet1` and
 //! `Module1` with the library's own `replace_text`, after each module's own
 //! `Attribute` lines, and the package goes into a temporary directory that
-//! is removed afterwards.
+//! is removed afterwards. A case may add code to `ThisWorkbook`, after the
+//! handler's own, and give `Sheet1`'s.
 //!
 //! The work is done in `Workbook_Open`, because a function run from a cell
 //! formula, which is how the oracle runs one, cannot activate a sheet or
@@ -39,6 +40,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use excel_oracle::{Ran, Verdict};
+use vbasplice::language::{ModuleKind, ProjectFacts};
 
 /// The variable naming the directory the starting packages live in, as for
 /// the survey. Unset says nothing about whether they are on the machine.
@@ -76,6 +78,9 @@ pub struct Case<'a> {
     /// `None` for [`SHEET1`], which holds nothing. `Sheet1` is the module of
     /// the first of [`Case::sheets`].
     pub sheet1: Option<&'a str>,
+    /// Code added to `ThisWorkbook` on both sides, after the handler's own
+    /// ([`this_workbook`]): `None` for nothing.
+    pub this_workbook: Option<&'a str>,
     pub expect: Expect,
     /// Items both states must hold, as the state writes them, where the case
     /// shows that a part of the state is read. Empty for a rewrite's case.
@@ -120,18 +125,17 @@ pub fn prove(cases: &[Case]) {
             .unwrap_or_else(|err| panic!("starting package {saved_by} could not be read: {err}"));
         for case in cases {
             let macros = [case.written, case.other];
-            let sheet1 = case.sheet1.unwrap_or(SHEET1);
-            let sides =
-                [0, 1].map(
-                    |n| match write_with_sheet1(&bytes, case.sheets, sheet1, macros[n]) {
-                        Ok(written) => {
-                            let path = scratch
-                                .put(&written_name(&saved_by, case.name, SIDES[n]), &written);
-                            Outcome::Asked(excel_oracle::asked_ran(&path, STATE))
-                        }
-                        Err(why) => Outcome::NotWritten(why),
-                    },
-                );
+            let sides = [0, 1].map(|n| {
+                let sources = sources(case.sheets, case.this_workbook, case.sheet1, macros[n]);
+                match write_sources(&bytes, &sources) {
+                    Ok(written) => {
+                        let path =
+                            scratch.put(&written_name(&saved_by, case.name, SIDES[n]), &written);
+                        Outcome::Asked(excel_oracle::asked_ran(&path, STATE))
+                    }
+                    Err(why) => Outcome::NotWritten(why),
+                }
+            });
             proved.push(Proved {
                 saved_by: saved_by.clone(),
                 case,
@@ -323,21 +327,70 @@ pub fn write_with_sheet1(
     sheet1: &str,
     macro_source: &str,
 ) -> Result<Vec<u8>, String> {
+    write_sources(starting, &sources(sheets, None, Some(sheet1), macro_source))
+}
+
+/// `ThisWorkbook` for `sheets`: the handler, and after it `added`.
+pub fn this_workbook(sheets: &[&str], added: Option<&str>) -> String {
     let quoted: Vec<String> = sheets.iter().map(|sheet| format!("\"{sheet}\"")).collect();
-    let sources = [
+    let handler = THIS_WORKBOOK.replace("{sheets}", &quoted.join(", "));
+    match added {
+        Some(added) => format!("{handler}\n{added}"),
+        None => handler,
+    }
+}
+
+/// The source one side writes into each module, with the module's kind:
+/// `ThisWorkbook` for `sheets` with `added` after the handler, `sheet1` in
+/// `Sheet1` ([`SHEET1`] for `None`), and `macro_source` and [`STATE`] in
+/// `Module1`.
+pub fn sources(
+    sheets: &[&str],
+    added: Option<&str>,
+    sheet1: Option<&str>,
+    macro_source: &str,
+) -> [(&'static str, String, ModuleKind); 3] {
+    [
         (
             "ThisWorkbook",
-            THIS_WORKBOOK.replace("{sheets}", &quoted.join(", ")),
+            this_workbook(sheets, added),
+            ModuleKind::Document,
         ),
-        ("Sheet1", sheet1.to_owned()),
-        ("Module1", format!("{macro_source}{STATE_FUNCTION}")),
-    ];
+        (
+            "Sheet1",
+            sheet1.unwrap_or(SHEET1).to_owned(),
+            ModuleKind::Document,
+        ),
+        (
+            "Module1",
+            format!("{macro_source}{STATE_FUNCTION}"),
+            ModuleKind::Standard,
+        ),
+    ]
+}
+
+/// The facts of the project one side writes, read from its [`sources`] as
+/// the `rewrite` verb reads them.
+pub fn facts(sources: &[(&str, String, ModuleKind)]) -> ProjectFacts {
+    ProjectFacts::of(
+        sources
+            .iter()
+            .map(|(_, source, kind)| (source.as_str(), *kind)),
+    )
+}
+
+/// `sources` written into `starting`, a whole package, as
+/// [`write_with_sheet1`] writes them.
+pub fn write_sources(
+    starting: &[u8],
+    sources: &[(&str, String, ModuleKind)],
+) -> Result<Vec<u8>, String> {
     let headers = sources
         .iter()
-        .map(|(module, _)| header(starting, module))
+        .map(|(module, _, _)| header(starting, module))
         .collect::<Result<Vec<_>, _>>()?;
     let mut package = starting.to_vec();
-    for ((module, body), (header, ending)) in sources.iter().zip(headers) {
+    for ((module, body, _), (header, ending)) in sources.iter().zip(headers) {
         let body = body.replace("\r\n", "\n").replace('\n', ending);
         let replaced = vbasplice::replace_text(&package, module, &format!("{header}{body}"))
             .map_err(|err| err.to_string())?;
