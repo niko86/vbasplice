@@ -4,14 +4,13 @@
 //! The language layer ([`language`]) rewrites one source, told two facts
 //! about its project as plain values (ADR-0004). This is what gathers them:
 //! it reads every module of the project, decodes each source from the
-//! project's code page, and hands the texts over, so that a procedure
-//! declared or an event handled in any module counts. It settles the host as
-//! `lint` does.
+//! project's code page, and hands the texts over, each with its module's
+//! kind, so that a procedure declared or an event handled in any module
+//! counts. It settles the host as `lint` does.
 
 use crate::code_page::AssumedCodePage;
 use crate::error::{Error, Result};
-use crate::language::{self, Host, ModuleKind, ProjectFacts, Rewritten, Rule};
-use crate::modules::ModuleType;
+use crate::language::{self, Host, ProjectFacts, Rewritten, Rule};
 use crate::open::VbaProject;
 
 /// One module's source, rewritten.
@@ -47,6 +46,7 @@ impl VbaProject {
         let modules = self.modules()?;
         let wanted = modules.find(module)?;
         let mut sources = Vec::new();
+        let mut kinds = Vec::new();
         let mut source = None;
         for each in modules.iter() {
             let decoded = modules.decode(&self.source(each)?);
@@ -63,18 +63,22 @@ impl VbaProject {
                 source = Some(sources.len());
             }
             sources.push(decoded.text);
+            kinds.push(each.module_type().kind());
         }
-        let facts = ProjectFacts::of(sources.iter().map(String::as_str));
-        let source = &sources[source.expect("the module found is one of the project's")];
+        // Where a procedure is a handler Excel runs depends on its module's
+        // kind, so each source goes with its kind.
+        let facts = ProjectFacts::of(
+            sources
+                .iter()
+                .map(String::as_str)
+                .zip(kinds.iter().copied()),
+        );
+        let source = source.expect("the module found is one of the project's");
         // A document module may be a worksheet's, where a bare reference
         // names that worksheet: the layer is told so, and refuses there.
-        let kind = match wanted.module_type() {
-            ModuleType::Document => ModuleKind::Document,
-            _ => ModuleKind::Other,
-        };
         Ok(ModuleRewrite {
             module: wanted.display_name().to_owned(),
-            rewritten: language::rewrite(source, kind, host, rules, &facts),
+            rewritten: language::rewrite(&sources[source], kinds[source], host, rules, &facts),
             host,
             assumed_code_page: modules.assumed_code_page(),
         })

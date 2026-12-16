@@ -21,6 +21,7 @@ use crate::code_page::{self, AssumedCodePage};
 use crate::compression::decompress;
 use crate::dir::DirModule;
 use crate::error::{Error, RESAVE, Result};
+use crate::language::ModuleKind;
 use crate::open::VbaProject;
 
 /// What kind of module one is.
@@ -37,6 +38,15 @@ pub enum ModuleType {
 }
 
 impl ModuleType {
+    /// The kind the language layer is told a module of this type is.
+    pub fn kind(self) -> ModuleKind {
+        match self {
+            ModuleType::Procedural => ModuleKind::Standard,
+            ModuleType::Class | ModuleType::Designer => ModuleKind::Class,
+            ModuleType::Document => ModuleKind::Document,
+        }
+    }
+
     /// The type as the answers spell it.
     pub fn as_str(self) -> &'static str {
         match self {

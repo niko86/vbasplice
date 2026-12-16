@@ -43,8 +43,9 @@ const REFUSALS: [(&str, Refusal, &str); 10] = [
     (
         "event-handler",
         Refusal::EventHandler,
-        "The project handles a selection or sheet-activation event, and the handler \
-         would stop running where a select or an activation is removed.",
+        "The project handles an event that this rewrite would stop firing: a selection \
+         change, where a select is removed, or a sheet's activation or deactivation, where \
+         an activation is removed.",
     ),
     (
         "active-state-read",
@@ -108,7 +109,13 @@ fn module(lines: &[&str]) -> String {
 /// not run.
 fn rewrite_with(source: &str, facts: &ProjectFacts) -> Back {
     assert_eq!(language::tokens(source).concat(), source);
-    let rewritten = language::rewrite(source, ModuleKind::Other, Some(Host::Excel), &[STS], facts);
+    let rewritten = language::rewrite(
+        source,
+        ModuleKind::Standard,
+        Some(Host::Excel),
+        &[STS],
+        facts,
+    );
     assert_eq!(rewritten.not_run, []);
     let linted = language::findings(source, Some(Host::Excel), &[STS]).findings;
     let outcomes: Vec<_> = rewritten
@@ -136,10 +143,13 @@ fn rewrite(source: &str) -> Back {
     rewrite_with(source, &facts(&["A"], false))
 }
 
-fn facts(procedures: &[&str], event_handler: bool) -> ProjectFacts {
+/// A project that declares `procedures`, and handles both a selection
+/// change and a sheet's activation where `handles` holds, or neither.
+fn facts(procedures: &[&str], handles: bool) -> ProjectFacts {
     ProjectFacts {
         procedures: procedures.iter().map(|name| (*name).to_owned()).collect(),
-        event_handler,
+        handles_selection_change: handles,
+        handles_sheet_activation: handles,
     }
 }
 
@@ -390,8 +400,13 @@ fn outside_excel_the_rule_is_not_run_and_the_source_comes_back_byte_for_byte() {
         "    Range(\"B1\").Select",
     ]);
     for host in [Some(Host::Word), Some(Host::PowerPoint), None] {
-        let rewritten =
-            language::rewrite(&source, ModuleKind::Other, host, &[STS], &facts(&[], false));
+        let rewritten = language::rewrite(
+            &source,
+            ModuleKind::Standard,
+            host,
+            &[STS],
+            &facts(&[], false),
+        );
         assert_eq!(rewritten.source, source);
         assert_eq!(rewritten.outcomes, []);
         assert_eq!(rewritten.not_run, [STS]);
@@ -769,37 +784,231 @@ fn of_several_conditions_that_fail_the_first_in_order_names_the_refusal() {
     refused(&source, "active-state-read");
 }
 
-#[test]
-fn a_projects_facts_are_its_procedures_names_and_whether_it_handles_a_selection_event() {
+/// Whether a project of a standard module and `source`, a module of the kind
+/// `kind`, handles a selection change, and whether a sheet's activation.
+fn handles(source: &str, kind: ModuleKind) -> (bool, bool) {
     let project = ProjectFacts::of([
-        "Attribute VB_Name = \"Module1\"\r\nSub A()\r\nEnd Sub\r\nPrivate Function Helper$(x)\r\nEnd Function\r\n",
-        "Public Property Get Total() As Long\r\nEnd Property\r\nDeclare PtrSafe Sub Sleep Lib \"k\" (ByVal n As Long)\r\n",
+        ("Sub A()\r\nEnd Sub\r\n", ModuleKind::Standard),
+        (source, kind),
+    ]);
+    (
+        project.handles_selection_change,
+        project.handles_sheet_activation,
+    )
+}
+
+const SELECTION_CHANGE: (bool, bool) = (true, false);
+const SHEET_ACTIVATION: (bool, bool) = (false, true);
+const NEITHER: (bool, bool) = (false, false);
+
+/// A source of `declarations`, then a `Private Sub` named `procedure`.
+fn declaring(declarations: &str, procedure: &str) -> String {
+    format!("{declarations}Private Sub {procedure}()\r\nEnd Sub\r\n")
+}
+
+#[test]
+fn a_projects_facts_are_its_procedures_names_from_every_module() {
+    let project = ProjectFacts::of([
+        (
+            "Attribute VB_Name = \"Module1\"\r\nSub A()\r\nEnd Sub\r\nPrivate Function Helper$(x)\r\nEnd Function\r\n",
+            ModuleKind::Standard,
+        ),
+        (
+            "Public Property Get Total() As Long\r\nEnd Property\r\nDeclare PtrSafe Sub Sleep Lib \"k\" (ByVal n As Long)\r\n",
+            ModuleKind::Class,
+        ),
     ]);
     assert_eq!(project.procedures, ["A", "Helper", "Total"]);
-    assert!(!project.event_handler);
+    assert!(!project.handles_selection_change);
+    assert!(!project.handles_sheet_activation);
+}
 
-    for handler in [
-        "Worksheet_SelectionChange",
-        "worksheet_activate",
-        "Worksheet_Deactivate",
-        "Workbook_SheetSelectionChange",
-        "Workbook_SheetActivate",
-        "App_SheetDeactivate",
+#[test]
+fn a_sheets_the_workbooks_or_a_chart_sheets_handler_counts_only_in_a_document_module() {
+    for (name, handled) in [
+        ("Worksheet_SelectionChange", SELECTION_CHANGE),
+        ("Workbook_SheetSelectionChange", SELECTION_CHANGE),
+        ("Chart_Select", SELECTION_CHANGE),
+        ("Worksheet_Activate", SHEET_ACTIVATION),
+        ("Worksheet_Deactivate", SHEET_ACTIVATION),
+        ("Workbook_SheetActivate", SHEET_ACTIVATION),
+        ("Workbook_SheetDeactivate", SHEET_ACTIVATION),
+        ("Chart_Activate", SHEET_ACTIVATION),
+        ("Chart_Deactivate", SHEET_ACTIVATION),
+        ("Worksheet_Change", NEITHER),
+        ("Workbook_Open", NEITHER),
+        ("SelectionChange", NEITHER),
+        ("Sheet_Activate", NEITHER),
     ] {
-        let source = format!("Private Sub {handler}(ByVal Target As Range)\r\nEnd Sub\r\n");
-        let project = ProjectFacts::of(["Sub A()\r\nEnd Sub\r\n", source.as_str()]);
-        assert!(project.event_handler, "{handler}");
+        let source = declaring("", name);
+        assert_eq!(handles(&source, ModuleKind::Document), handled, "{name}");
+        assert_eq!(handles(&source, ModuleKind::Class), NEITHER, "{name}");
+        assert_eq!(handles(&source, ModuleKind::Standard), NEITHER, "{name}");
     }
-    for other in [
-        "Worksheet_Change",
-        "Workbook_Open",
-        "Activate",
-        "SheetActivate",
+}
+
+#[test]
+fn the_workbooks_and_a_forms_own_activation_counts_for_nothing() {
+    for name in [
+        "Workbook_Activate",
+        "Workbook_Deactivate",
+        "UserForm_Activate",
+        "UserForm_Deactivate",
     ] {
-        let source = format!("Private Sub {other}()\r\nEnd Sub\r\n");
-        assert!(
-            !ProjectFacts::of([source.as_str()]).event_handler,
-            "{other}"
+        for kind in [ModuleKind::Document, ModuleKind::Class] {
+            assert_eq!(handles(&declaring("", name), kind), NEITHER, "{name}");
+        }
+    }
+}
+
+#[test]
+fn an_objects_handler_counts_where_its_module_declares_it_with_events_of_a_type_that_has_the_event()
+{
+    for (declared, event, handled) in [
+        ("Application", "SheetSelectionChange", SELECTION_CHANGE),
+        ("Application", "SheetActivate", SHEET_ACTIVATION),
+        ("Application", "SheetDeactivate", SHEET_ACTIVATION),
+        ("Application", "SelectionChange", NEITHER),
+        ("Application", "Activate", NEITHER),
+        ("Workbook", "SheetSelectionChange", SELECTION_CHANGE),
+        ("Workbook", "SheetActivate", SHEET_ACTIVATION),
+        ("Excel.Workbook", "SheetDeactivate", SHEET_ACTIVATION),
+        ("Workbook", "Activate", NEITHER),
+        ("Workbook", "Deactivate", NEITHER),
+        ("Worksheet", "SelectionChange", SELECTION_CHANGE),
+        ("Worksheet", "Activate", SHEET_ACTIVATION),
+        ("Excel.Worksheet", "Deactivate", SHEET_ACTIVATION),
+        ("Worksheet", "SheetActivate", NEITHER),
+        ("Worksheet", "SheetSelectionChange", NEITHER),
+        ("Worksheet", "Change", NEITHER),
+    ] {
+        let source = declaring(
+            &format!("Private WithEvents Watched As {declared}\r\n"),
+            &format!("Watched_{event}"),
+        );
+        for kind in [ModuleKind::Class, ModuleKind::Document] {
+            assert_eq!(handles(&source, kind), handled, "{declared} {event}");
+        }
+        assert_eq!(
+            handles(&source, ModuleKind::Standard),
+            NEITHER,
+            "{declared} {event}"
         );
     }
+}
+
+#[test]
+fn an_object_declared_with_events_of_a_type_not_read_counts_for_every_event_it_could_have() {
+    for declaration in [
+        "Private WithEvents Watched As Chart\r\n",
+        "Private WithEvents Watched As Word.Application\r\n",
+        "Private WithEvents Watched As Watcher\r\n",
+        "Private WithEvents Watched\r\n",
+    ] {
+        for (event, handled) in [
+            ("SheetSelectionChange", SELECTION_CHANGE),
+            ("SelectionChange", SELECTION_CHANGE),
+            ("SheetActivate", SHEET_ACTIVATION),
+            ("SheetDeactivate", SHEET_ACTIVATION),
+            ("Activate", SHEET_ACTIVATION),
+            ("Deactivate", SHEET_ACTIVATION),
+            ("Change", NEITHER),
+        ] {
+            let source = declaring(declaration, &format!("Watched_{event}"));
+            assert_eq!(
+                handles(&source, ModuleKind::Class),
+                handled,
+                "{declaration} {event}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_with_events_declaration_is_read_after_dim_private_or_public_and_beside_others() {
+    for (declarations, procedure) in [
+        ("Dim WithEvents App As Application\r\n", "App_SheetActivate"),
+        (
+            "Public WithEvents App As Excel.Application\r\n",
+            "App_SheetActivate",
+        ),
+        (
+            "Private n As Long, WithEvents App As Application\r\n",
+            "App_SheetActivate",
+        ),
+        (
+            "Private WithEvents Book As Workbook, WithEvents App As Application\r\n",
+            "App_SheetActivate",
+        ),
+        (
+            "Private WithEvents My_App As Application\r\n",
+            "My_App_SheetActivate",
+        ),
+    ] {
+        assert_eq!(
+            handles(&declaring(declarations, procedure), ModuleKind::Class),
+            SHEET_ACTIVATION,
+            "{declarations}"
+        );
+    }
+}
+
+#[test]
+fn an_objects_procedure_with_no_with_events_declaration_of_it_counts_for_nothing() {
+    for declarations in [
+        "",
+        "Private App As Application\r\n",
+        "Private WithEvents Other As Application\r\n",
+    ] {
+        for kind in [ModuleKind::Class, ModuleKind::Document] {
+            for procedure in ["App_SheetActivate", "App_SheetSelectionChange"] {
+                assert_eq!(
+                    handles(&declaring(declarations, procedure), kind),
+                    NEITHER,
+                    "{declarations} {procedure}"
+                );
+            }
+        }
+    }
+    // A declaration in another module wires nothing here.
+    let project = ProjectFacts::of([
+        (
+            "Private WithEvents App As Application\r\n",
+            ModuleKind::Class,
+        ),
+        (&declaring("", "App_SheetActivate"), ModuleKind::Class),
+    ]);
+    assert!(!project.handles_sheet_activation);
+}
+
+#[test]
+fn a_handlers_name_and_its_objects_type_are_matched_without_regard_to_case() {
+    assert_eq!(
+        handles(
+            &declaring("", "worksheet_selectionchange"),
+            ModuleKind::Document
+        ),
+        SELECTION_CHANGE
+    );
+    assert_eq!(
+        handles(
+            &declaring("", "WORKBOOK_SHEETACTIVATE"),
+            ModuleKind::Document
+        ),
+        SHEET_ACTIVATION
+    );
+    assert_eq!(
+        handles(&declaring("", "userform_activate"), ModuleKind::Class),
+        NEITHER
+    );
+    assert_eq!(
+        handles(
+            &declaring(
+                "private withevents APP as excel.WORKSHEET\r\n",
+                "app_selectionchange"
+            ),
+            ModuleKind::Class
+        ),
+        SELECTION_CHANGE
+    );
 }
