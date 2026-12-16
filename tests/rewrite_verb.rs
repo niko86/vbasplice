@@ -108,7 +108,7 @@ fn rewrite_in_a_pipe_or_on_a_terminal_is_the_rewritten_source_as_get_prints_it()
 }
 
 #[test]
-fn an_event_handler_in_another_module_refuses_every_finding() {
+fn a_selection_change_handler_in_another_module_refuses_every_select_then_selection_finding() {
     let sheet = Module::document("Sheet1").source(
         "Attribute VB_Name = \"Sheet1\"\r\nPrivate Sub Worksheet_SelectionChange(ByVal Target \
          As Range)\r\nEnd Sub\r\n",
@@ -404,4 +404,94 @@ fn every_finding_in_a_document_module_refuses_as_document_module() {
         &[ATU, STS],
     );
     assert_eq!(body["findings"][0]["rewritten"], true);
+}
+
+/// `hops("Module1")` with both rules rewritten, as where the project handles
+/// no event.
+const HOPS_REWRITTEN: &str = "Attribute VB_Name = \"Module1\"\r\nSub B()\r\n    \
+                              Sheets(\"Data\").Range(\"A1\").Value = 1\r\n    \
+                              Sheets(\"Other\").Select\r\n    Range(\"B1\").Value = 2\r\n    \
+                              Range(\"C1\").Select\r\nEnd Sub\r\n";
+
+/// The findings of `hops`, with `activation`'s refusal for the first and
+/// `select`'s for the range's select.
+fn hops_outcomes(activation: Option<&str>, select: Option<&str>) -> serde_json::Value {
+    serde_json::json!([
+        outcome(ATU, 3, 4, activation),
+        outcome(ATU, 5, 6, Some("kept-last")),
+        outcome(STS, 6, 7, select),
+    ])
+}
+
+/// What `rewrite` gives `Module1`, holding `hops`, for both rules, in a
+/// project that also holds `other`.
+fn hops_beside(other: Module) -> serde_json::Value {
+    let project = Project::new()
+        .module(Module::procedural("Module1").source(&hops("Module1")))
+        .module(other);
+    rewrite_rules(
+        &Package::new(project.build()).build(),
+        "Module1",
+        &[ATU, STS],
+    )
+}
+
+/// `Private Sub` `name`, taking `parameters`, with no body.
+fn handler(name: &str, parameters: &str) -> String {
+    format!("Private Sub {name}({parameters})\r\nEnd Sub\r\n")
+}
+
+#[test]
+fn a_selection_change_handler_in_a_document_module_refuses_only_select_then_selection() {
+    let sheet = Module::document("Sheet1").source(&format!(
+        "Attribute VB_Name = \"Sheet1\"\r\n{}",
+        handler("Worksheet_SelectionChange", "ByVal Target As Range")
+    ));
+
+    let body = hops_beside(sheet);
+
+    assert_eq!(
+        body["source"],
+        "Attribute VB_Name = \"Module1\"\r\nSub B()\r\n    \
+         Sheets(\"Data\").Range(\"A1\").Value = 1\r\n    Sheets(\"Other\").Select\r\n    \
+         Range(\"B1\").Select\r\n    Selection.Value = 2\r\n    Range(\"C1\").Select\r\nEnd \
+         Sub\r\n"
+    );
+    assert_eq!(body["findings"], hops_outcomes(None, Some("event-handler")));
+}
+
+#[test]
+fn a_handlers_name_in_a_standard_module_refuses_nothing() {
+    let module = Module::procedural("Module2").source(&format!(
+        "Attribute VB_Name = \"Module2\"\r\n{}{}",
+        handler("Worksheet_SelectionChange", "ByVal Target As Range"),
+        handler("Worksheet_Activate", "")
+    ));
+
+    let body = hops_beside(module);
+
+    assert_eq!(body["source"], HOPS_REWRITTEN);
+    assert_eq!(body["findings"], hops_outcomes(None, None));
+}
+
+#[test]
+fn a_handler_of_an_object_a_class_module_declares_with_events_refuses_the_rule_it_applies_to() {
+    let class = |event: &str| {
+        Module::class("Watcher").source(&format!(
+            "Attribute VB_Name = \"Watcher\"\r\nPrivate WithEvents App As Application\r\n{}",
+            handler(&format!("App_{event}"), "ByVal Sh As Object")
+        ))
+    };
+
+    let body = hops_beside(class("SheetActivate"));
+    assert_eq!(
+        body["source"],
+        "Attribute VB_Name = \"Module1\"\r\nSub B()\r\n    Sheets(\"Data\").Activate\r\n    \
+         Range(\"A1\").Value = 1\r\n    Sheets(\"Other\").Select\r\n    \
+         Range(\"B1\").Value = 2\r\n    Range(\"C1\").Select\r\nEnd Sub\r\n"
+    );
+    assert_eq!(body["findings"], hops_outcomes(Some("event-handler"), None));
+
+    let body = hops_beside(class("SheetSelectionChange"));
+    assert_eq!(body["findings"], hops_outcomes(None, Some("event-handler")));
 }

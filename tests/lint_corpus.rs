@@ -50,7 +50,6 @@ use std::path::{Path, PathBuf};
 use support::fixture::{Host as Kind, Module, Package, Project};
 use vbasplice::fingerprint::{self, Scheme};
 use vbasplice::language::{self, Host, ModuleKind, ProjectFacts, Refusal, Rule};
-use vbasplice::modules::ModuleType;
 use vbasplice::{Opened, open};
 
 /// The variable naming the directory the corpus lives in. Unset is a machine
@@ -272,10 +271,7 @@ fn survey(root: &Path, tokens: Tokenizer) -> Survey {
             }
             let fingerprint = fingerprint::module(Scheme::Fp2, name, module_type, &source.text);
             // The layer is told a document module as the verb tells it.
-            let kind = match module_type {
-                ModuleType::Document => ModuleKind::Document,
-                _ => ModuleKind::Other,
-            };
+            let kind = module_type.kind();
             sources.push((place, *fingerprint.as_bytes(), source.text.clone(), kind));
             let new = fingerprinted.insert(*fingerprint.as_bytes());
             // A rule about a host is run only on that host's packages, so a
@@ -322,7 +318,8 @@ fn survey(root: &Path, tokens: Tokenizer) -> Survey {
 }
 
 /// A project's facts as a rewrite reads them: the names of its procedures
-/// without regard to case or order, and whether it handles an event.
+/// without regard to case or order, whether it handles a selection change,
+/// and whether it handles a sheet's activation.
 type Facts = (BTreeSet<String>, bool, bool);
 
 /// What has been rewritten already, so that each pair of a module's fp2
@@ -349,7 +346,11 @@ fn rewrite(
     tokens: Tokenizer,
 ) {
     let wanted: Vec<Rule> = survey.rewrites.iter().map(|count| count.rule).collect();
-    let facts = ProjectFacts::of(sources.iter().map(|(_, _, text, _)| text.as_str()));
+    let facts = ProjectFacts::of(
+        sources
+            .iter()
+            .map(|(_, _, text, kind)| (text.as_str(), *kind)),
+    );
     let key: Facts = (
         facts
             .procedures
@@ -546,8 +547,8 @@ fn report(survey: &Survey) -> String {
          them could not be read or does not decode\n\
          findings of each rule with a rewrite, rewritten or refused by reason, over the \
          distinct pairs of a module's fp2 fingerprint and its project's facts: the names of \
-         the procedures the project declares, and whether it handles a selection or \
-         sheet-activation event",
+         the procedures the project declares, whether it handles a selection change, and \
+         whether it handles a sheet's activation",
         survey.unrewritten
     );
     for count in &survey.rewrites {
@@ -1057,7 +1058,8 @@ fn the_report_gives_each_rule_with_a_rewrite_a_table_of_counts_and_no_name_or_fa
 not be read or does not decode
 findings of each rule with a rewrite, rewritten or refused by reason, over the distinct \
 pairs of a module's fp2 fingerprint and its project's facts: the names of the procedures \
-the project declares, and whether it handles a selection or sheet-activation event
+the project declares, whether it handles a selection change, and whether it handles a \
+sheet's activation
   select-then-selection, found in 2 distinct pairs of a module and its project's facts
     outcome                    findings
     rewritten                         1

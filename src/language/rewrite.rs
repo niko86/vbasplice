@@ -7,7 +7,7 @@
 //! source's own. When a finding may be rewritten is ADR-0006: the rule's own
 //! rewrite says which of its conditions fails.
 //!
-//! The layer is told two facts about the project beside the source, as plain
+//! The layer is told facts about the project beside the source, as plain
 //! values ([`ProjectFacts`]): it still knows only text (ADR-0004).
 
 use std::ops::Range;
@@ -148,50 +148,126 @@ pub struct ProjectFacts {
     pub handles_sheet_activation: bool,
 }
 
-/// The events whose handler a removed select or activation would stop
-/// running: a worksheet's, and a workbook's or the application's for any
-/// sheet.
-const EVENTS: [&str; 6] = [
-    "SelectionChange",
-    "Activate",
-    "Deactivate",
-    "SheetSelectionChange",
-    "SheetActivate",
-    "SheetDeactivate",
+/// An event a removed statement could stop firing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Event {
+    /// A sheet's selection changes: a removed range select could stop it.
+    SelectionChange,
+    /// A sheet is activated or deactivated: a removed sheet activation
+    /// could stop it.
+    SheetActivation,
+}
+
+/// The handlers Excel runs in a document module, by name: a worksheet's own,
+/// the workbook's for any of its sheets, and a chart sheet's own.
+const DOCUMENT_HANDLERS: [(&str, Event); 9] = [
+    ("Worksheet_SelectionChange", Event::SelectionChange),
+    ("Workbook_SheetSelectionChange", Event::SelectionChange),
+    ("Chart_Select", Event::SelectionChange),
+    ("Worksheet_Activate", Event::SheetActivation),
+    ("Worksheet_Deactivate", Event::SheetActivation),
+    ("Workbook_SheetActivate", Event::SheetActivation),
+    ("Workbook_SheetDeactivate", Event::SheetActivation),
+    ("Chart_Activate", Event::SheetActivation),
+    ("Chart_Deactivate", Event::SheetActivation),
+];
+
+/// Handlers that never count, whatever declares them: the workbook's own
+/// activation and a form's fire for the workbook's window or the form, not
+/// for a sheet.
+const NEVER_HANDLERS: [&str; 4] = [
+    "Workbook_Activate",
+    "Workbook_Deactivate",
+    "UserForm_Activate",
+    "UserForm_Deactivate",
+];
+
+/// The type an object is declared `WithEvents` as, as far as which of the
+/// events it has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Declared {
+    Application,
+    Workbook,
+    Worksheet,
+    /// Any other type, or one that cannot be read: it is taken to have
+    /// every event.
+    Unread,
+}
+
+/// The types read by name, bare or after `Excel.`.
+const DECLARED: [(&str, Declared); 3] = [
+    ("Application", Declared::Application),
+    ("Workbook", Declared::Workbook),
+    ("Worksheet", Declared::Worksheet),
+];
+
+/// The events of an object declared `WithEvents` that count, by the name
+/// after its `_`, with the types that have them. The `Activate` and
+/// `Deactivate` of an application or a workbook are its own, not a sheet's.
+const OBJECT_EVENTS: [(&str, Event, &[Declared]); 6] = [
+    (
+        "SheetSelectionChange",
+        Event::SelectionChange,
+        &[Declared::Application, Declared::Workbook],
+    ),
+    (
+        "SheetActivate",
+        Event::SheetActivation,
+        &[Declared::Application, Declared::Workbook],
+    ),
+    (
+        "SheetDeactivate",
+        Event::SheetActivation,
+        &[Declared::Application, Declared::Workbook],
+    ),
+    (
+        "SelectionChange",
+        Event::SelectionChange,
+        &[Declared::Worksheet],
+    ),
+    ("Activate", Event::SheetActivation, &[Declared::Worksheet]),
+    ("Deactivate", Event::SheetActivation, &[Declared::Worksheet]),
 ];
 
 impl ProjectFacts {
-    /// The facts of a project whose modules' sources are `sources`.
+    /// The facts of a project whose modules are `modules`, each its source
+    /// and its kind.
     ///
-    /// A procedure is a handler of an event where the part of its name after
-    /// the last `_` is the event's name, without regard to case: an event
-    /// procedure is named for its object and its event, joined by `_`
-    /// ([MS-VBAL] 5.3.1.10). That takes `App_SheetActivate`, where `App` is
-    /// a variable declared `WithEvents`, as well as `Worksheet_Activate`.
-    /// It also takes the `Activate` and `Deactivate` of a form or a
-    /// workbook, which are no sheet's, and a procedure of the project's own
-    /// that happens to be named so: those refuse more than they need to.
+    /// An event procedure is named for its object and its event, joined by
+    /// `_` ([MS-VBAL] 5.3.1.10), and it is a handler only where Excel runs
+    /// it (ADR-0007). Names are matched without regard to case.
+    ///
+    /// - In a standard module nothing counts, whatever its name.
+    /// - `Workbook_Activate`, `Workbook_Deactivate`, `UserForm_Activate` and
+    ///   `UserForm_Deactivate` never count.
+    /// - In a document module, a sheet's, the workbook's or a chart sheet's
+    ///   handler counts by its name ([`DOCUMENT_HANDLERS`]).
+    /// - In a document or a class module, `<object>_<event>` counts where
+    ///   the module declares `<object>` `WithEvents` with a type that has
+    ///   the event ([`OBJECT_EVENTS`]); a type that cannot be read as an
+    ///   `Application`, a `Workbook` or a `Worksheet` has every one.
+    ///
     /// It misses a handler set up by name, outside the language, such as
     /// through an `OnKey` or `OnTime` string.
-    pub fn of<'a>(sources: impl IntoIterator<Item = &'a str>) -> ProjectFacts {
-        let mut procedures = Vec::new();
-        for source in sources {
+    pub fn of<'a>(modules: impl IntoIterator<Item = (&'a str, ModuleKind)>) -> ProjectFacts {
+        let mut facts = ProjectFacts::default();
+        for (source, kind) in modules {
             let tokens = tokens::tokenize(source);
             let statements = statements::read(&tokens);
+            let objects = with_events(&statements);
             for procedure in statements::procedures(&statements) {
-                procedures.extend(declared(&statements[procedure.start]).map(str::to_owned));
+                let Some(name) = declared(&statements[procedure.start]) else {
+                    continue;
+                };
+                match handled(name, kind, &objects) {
+                    Some(Event::SelectionChange) => facts.handles_selection_change = true,
+                    Some(Event::SheetActivation) => facts.handles_sheet_activation = true,
+                    None => {}
+                }
+                facts.procedures.push(name.to_owned());
             }
         }
-        let event_handler = procedures.iter().any(|name| {
-            name.rsplit_once('_').is_some_and(|(_, event)| {
-                EVENTS.iter().any(|known| event.eq_ignore_ascii_case(known))
-            })
-        });
-        ProjectFacts {
-            procedures,
-            handles_selection_change: event_handler,
-            handles_sheet_activation: event_handler,
-        }
+        facts
     }
 
     /// Whether `name` is a procedure's of the project: without regard to
@@ -221,6 +297,83 @@ fn declared<'a>(declaration: &Statement<'a>) -> Option<&'a str> {
         .get(at + skip)
         .filter(|word| word.kind == Kind::Identifier)
         .map(|word| without_suffix(word.text))
+}
+
+/// The event a procedure named `name`, in a module of the kind `kind` that
+/// declares `objects` `WithEvents`, handles of those a rewrite could stop
+/// firing, if any: see [`ProjectFacts::of`].
+fn handled(name: &str, kind: ModuleKind, objects: &[(&str, Declared)]) -> Option<Event> {
+    let named = |known: &str| name.eq_ignore_ascii_case(known);
+    if kind == ModuleKind::Standard || NEVER_HANDLERS.iter().any(|known| named(known)) {
+        return None;
+    }
+    let document = DOCUMENT_HANDLERS
+        .iter()
+        .find(|(known, _)| kind == ModuleKind::Document && named(known))
+        .map(|(_, event)| *event);
+    document.or_else(|| {
+        objects.iter().find_map(|(object, declared)| {
+            // An object's name may hold a `_` itself, so its handler is
+            // told by the object's whole name and not by the last `_`.
+            let event = name
+                .get(..object.len())
+                .filter(|head| head.eq_ignore_ascii_case(object))
+                .and_then(|_| name[object.len()..].strip_prefix('_'))?;
+            OBJECT_EVENTS
+                .iter()
+                .find(|(known, _, types)| {
+                    event.eq_ignore_ascii_case(known)
+                        && (*declared == Declared::Unread || types.contains(declared))
+                })
+                .map(|(_, event, _)| *event)
+        })
+    })
+}
+
+/// Every object `statements` declare `WithEvents` ([MS-VBAL] 5.2.3.1), by
+/// its name, with the type it is declared as. A declaration may stand
+/// beside others in one `Dim`, `Private` or `Public` list, each after its
+/// own `WithEvents`. VBA allows one only at a module's level, so where in
+/// the source it stands is not looked at.
+fn with_events<'a>(statements: &[Statement<'a>]) -> Vec<(&'a str, Declared)> {
+    let mut objects = Vec::new();
+    for statement in statements {
+        let words = statement.words();
+        for (at, word) in words.iter().enumerate() {
+            let name = words
+                .get(at + 1)
+                .filter(|name| name.kind == Kind::Identifier);
+            if let (true, Some(name)) = (statements::is(word, "WithEvents"), name) {
+                objects.push((name.text, declared_as(&words[at + 2..])));
+            }
+        }
+    }
+    objects
+}
+
+/// The type `rest`, the words after an object's name in its declaration,
+/// declare it as: `As` and a type, bare or after `Excel.`, up to a `,` or
+/// the statement's end.
+fn declared_as(rest: &[Token<'_>]) -> Declared {
+    let end = rest
+        .iter()
+        .position(|word| then::special(word, ","))
+        .unwrap_or(rest.len());
+    let named = match &rest[..end] {
+        [r#as, named] if statements::is(r#as, "As") => named,
+        [r#as, library, dot, named]
+            if statements::is(r#as, "As")
+                && statements::is(library, "Excel")
+                && then::special(dot, ".") =>
+        {
+            named
+        }
+        _ => return Declared::Unread,
+    };
+    DECLARED
+        .iter()
+        .find(|(known, _)| statements::is(named, known))
+        .map_or(Declared::Unread, |(_, declared)| *declared)
 }
 
 /// `name` without the type suffix it may end in ([MS-VBAL] 3.3.5.3).
@@ -259,10 +412,14 @@ pub enum ModuleKind {
     /// A module that belongs to a sheet or to the workbook. In a worksheet's
     /// own module a bare `Range(…)`, `Cells(…)`, `Rows(…)` or `Columns(…)`
     /// names that worksheet and not the active one, and a project's `dir`
-    /// stream does not say which document module is a worksheet's.
+    /// stream does not say which document module is a worksheet's. Excel
+    /// runs the event handlers of its sheet or workbook here.
     Document,
-    /// A procedural, class or designer module.
-    Other,
+    /// A class module, or a form's: one that can declare an object
+    /// `WithEvents` and handle its events.
+    Class,
+    /// A standard module, where Excel runs no event handler.
+    Standard,
 }
 
 /// The layer's rewrite entry point: `source`, a module of the kind `kind`,

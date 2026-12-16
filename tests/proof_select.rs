@@ -68,7 +68,7 @@ fn rewritten(written: &str) -> language::Rewritten {
     };
     language::rewrite(
         written,
-        ModuleKind::Other,
+        ModuleKind::Standard,
         Some(Host::Excel),
         &[Rule::SelectThenSelection],
         &facts,

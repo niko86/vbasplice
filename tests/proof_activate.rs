@@ -72,14 +72,17 @@ const WRITTEN: [(&str, &[&str], Option<&str>, &str); 4] = [
 
 /// The facts of a project of `Module1` as `written` and `Sheet1` as `sheet1`.
 fn facts(written: &str, sheet1: Option<&str>) -> ProjectFacts {
-    ProjectFacts::of([written, sheet1.unwrap_or(SHEET1)])
+    ProjectFacts::of([
+        (written, ModuleKind::Standard),
+        (sheet1.unwrap_or(SHEET1), ModuleKind::Document),
+    ])
 }
 
 /// What the rewrite gives for `written`, a procedural module, in Excel.
 fn rewritten(written: &str, sheet1: Option<&str>) -> language::Rewritten {
     language::rewrite(
         written,
-        ModuleKind::Other,
+        ModuleKind::Standard,
         Some(Host::Excel),
         &[Rule::ActivateThenUnqualified],
         &facts(written, sheet1),
