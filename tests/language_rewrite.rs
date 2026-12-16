@@ -43,8 +43,9 @@ const REFUSALS: [(&str, Refusal, &str); 10] = [
     (
         "event-handler",
         Refusal::EventHandler,
-        "The project handles a selection or sheet-activation event, and the handler \
-         would stop running where a select or an activation is removed.",
+        "The project handles an event that this rewrite would stop firing: a selection \
+         change, where a select is removed, or a sheet's activation or deactivation, where \
+         an activation is removed.",
     ),
     (
         "active-state-read",

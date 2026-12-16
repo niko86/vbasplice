@@ -29,7 +29,7 @@ pub enum Refusal {
     Call,
     /// An `On Error Resume Next` is in force between.
     ResumeNextInForce,
-    /// The project handles a selection or sheet-activation event.
+    /// The project handles an event that the rewrite would stop firing.
     EventHandler,
     /// Something between reads active state the rewrite does not qualify.
     ActiveStateRead,
@@ -100,8 +100,9 @@ impl Refusal {
                  something."
             }
             Refusal::EventHandler => {
-                "The project handles a selection or sheet-activation event, and the handler \
-                 would stop running where a select or an activation is removed."
+                "The project handles an event that this rewrite would stop firing: a \
+                 selection change, where a select is removed, or a sheet's activation or \
+                 deactivation, where an activation is removed."
             }
             Refusal::ActiveStateRead => {
                 "Something between this statement and the one that replaces it reads the \
