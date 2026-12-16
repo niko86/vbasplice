@@ -37,7 +37,14 @@ fn lint_of_a_vba_project_on_its_own_names_the_rules_not_run_and_exits_0() {
     assert_eq!(json(&out)["findings"], serde_json::json!([]));
     assert_eq!(
         json(&out)["rules_not_run"],
-        serde_json::json!(["activecell-use", "copy-paste-special"])
+        serde_json::json!([
+            "activecell-use",
+            "copy-paste-special",
+            "select-in-loop",
+            "cell-write-in-loop",
+            "sheet-lookup-in-loop",
+            "delete-rows-in-loop"
+        ])
     );
 }
 
@@ -86,6 +93,13 @@ fn the_host_said_for_a_package_of_another_host_is_a_usage_error() {
     assert_eq!(exit_code(&out), 0, "{}", stderr(&out));
     assert_eq!(
         json(&out)["rules_not_run"],
-        serde_json::json!(["activecell-use", "copy-paste-special"])
+        serde_json::json!([
+            "activecell-use",
+            "copy-paste-special",
+            "select-in-loop",
+            "cell-write-in-loop",
+            "sheet-lookup-in-loop",
+            "delete-rows-in-loop"
+        ])
     );
 }
