@@ -133,3 +133,7 @@ _Avoid_: corpus, sample
 **Oracle**:
 A real Excel, asked what it makes of a package: whether it opens clean, and which code it runs.
 _Avoid_: Excel test, validator
+
+**Workbook state**:
+What a workbook holds once a macro has run, as the oracle is asked to compare it: every worksheet's cells by value and by formula, which sheet is active, and what each sheet has selected. A rewrite is proved where the original and the rewritten macro leave the same workbook state.
+_Avoid_: digest, snapshot, fingerprint
