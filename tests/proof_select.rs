@@ -89,6 +89,7 @@ fn each_macro_and_its_rewrite_leave_equal_workbook_states() {
             sheets,
             written,
             other,
+            sheet1: None,
             expect: Expect::Equal,
             holds: &[],
         })

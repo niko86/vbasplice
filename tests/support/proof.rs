@@ -72,6 +72,10 @@ pub struct Case<'a> {
     /// The other side's `Module1`: for a rewrite, what `rewrite` gives for
     /// [`Case::written`].
     pub other: &'a str,
+    /// `Sheet1`'s source on both sides, without its `Attribute` lines:
+    /// `None` for [`SHEET1`], which holds nothing. `Sheet1` is the module of
+    /// the first of [`Case::sheets`].
+    pub sheet1: Option<&'a str>,
     pub expect: Expect,
     /// Items both states must hold, as the state writes them, where the case
     /// shows that a part of the state is read. Empty for a rewrite's case.
@@ -116,13 +120,18 @@ pub fn prove(cases: &[Case]) {
             .unwrap_or_else(|err| panic!("starting package {saved_by} could not be read: {err}"));
         for case in cases {
             let macros = [case.written, case.other];
-            let sides = [0, 1].map(|n| match write(&bytes, case.sheets, macros[n]) {
-                Ok(written) => {
-                    let path = scratch.put(&written_name(&saved_by, case.name, SIDES[n]), &written);
-                    Outcome::Asked(excel_oracle::asked_ran(&path, STATE))
-                }
-                Err(why) => Outcome::NotWritten(why),
-            });
+            let sheet1 = case.sheet1.unwrap_or(SHEET1);
+            let sides =
+                [0, 1].map(
+                    |n| match write_with_sheet1(&bytes, case.sheets, sheet1, macros[n]) {
+                        Ok(written) => {
+                            let path = scratch
+                                .put(&written_name(&saved_by, case.name, SIDES[n]), &written);
+                            Outcome::Asked(excel_oracle::asked_ran(&path, STATE))
+                        }
+                        Err(why) => Outcome::NotWritten(why),
+                    },
+                );
             proved.push(Proved {
                 saved_by: saved_by.clone(),
                 case,
@@ -285,28 +294,42 @@ Private Function Quoted(ByVal text As String) As String
 End Function
 "#;
 
-/// `Sheet1`: nothing, so that nothing the starting package held there runs.
-const SHEET1: &str = "Option Explicit\n";
+/// `Sheet1`, unless a case gives its own: nothing, so that nothing the
+/// starting package held there runs.
+pub const SHEET1: &str = "Option Explicit\n";
 
 /// What follows the case's macro in `Module1`.
 const STATE_FUNCTION: &str = "\nPublic Function WorkbookState() As String\n    \
                               WorkbookState = ThisWorkbook.State\nEnd Function\n";
 
 /// One side of a case written into `starting`, a whole package: the handler
-/// for `sheets` in `ThisWorkbook`, nothing in `Sheet1`, and `macro_source`
+/// for `sheets` in `ThisWorkbook`, nothing in `Sheet1` ([`SHEET1`]), and
+/// `macro_source` and [`STATE`] in `Module1`, as [`write_with_sheet1`]
+/// writes them.
+pub fn write(starting: &[u8], sheets: &[&str], macro_source: &str) -> Result<Vec<u8>, String> {
+    write_with_sheet1(starting, sheets, SHEET1, macro_source)
+}
+
+/// One side of a case written into `starting`, a whole package: the handler
+/// for `sheets` in `ThisWorkbook`, `sheet1` in `Sheet1`, and `macro_source`
 /// and [`STATE`] in `Module1`. Each module keeps its own `Attribute` lines
 /// and line ending, and takes its source through `replace_text`. A package
 /// lacking one of the three is refused by the module's name, before
 /// anything is written; whatever `replace_text` refuses is refused in its
 /// words.
-pub fn write(starting: &[u8], sheets: &[&str], macro_source: &str) -> Result<Vec<u8>, String> {
+pub fn write_with_sheet1(
+    starting: &[u8],
+    sheets: &[&str],
+    sheet1: &str,
+    macro_source: &str,
+) -> Result<Vec<u8>, String> {
     let quoted: Vec<String> = sheets.iter().map(|sheet| format!("\"{sheet}\"")).collect();
     let sources = [
         (
             "ThisWorkbook",
             THIS_WORKBOOK.replace("{sheets}", &quoted.join(", ")),
         ),
-        ("Sheet1", SHEET1.to_owned()),
+        ("Sheet1", sheet1.to_owned()),
         ("Module1", format!("{macro_source}{STATE_FUNCTION}")),
     ];
     let headers = sources

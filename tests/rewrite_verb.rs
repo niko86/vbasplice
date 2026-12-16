@@ -292,3 +292,116 @@ fn help_json_documents_what_rewrite_answers_and_every_refusal() {
         assert!(text.contains(refusal.id()), "{}", refusal.id());
     }
 }
+
+const ATU: Rule = Rule::ActivateThenUnqualified;
+
+/// A module that activates `Data` on line 3, replaced on line 5 by `Other`'s
+/// selection, which nothing replaces; and a range selected on line 6,
+/// replaced on line 8.
+fn hops(name: &str) -> String {
+    format!(
+        "Attribute VB_Name = \"{name}\"\r\nSub B()\r\n    Sheets(\"Data\").Activate\r\n    \
+         Range(\"A1\").Value = 1\r\n    Sheets(\"Other\").Select\r\n    Range(\"B1\").Select\r\n    \
+         Selection.Value = 2\r\n    Range(\"C1\").Select\r\nEnd Sub\r\n"
+    )
+}
+
+fn rewrite_rules(bytes: &[u8], module: &str, rules: &[Rule]) -> serde_json::Value {
+    let rendered = render(
+        answer::rewrite(open(bytes).unwrap(), module, None, rules),
+        JSON,
+    );
+    assert_eq!(rendered.exit, 0);
+    json(&rendered)
+}
+
+/// A finding as `rewrite --json` gives it.
+fn outcome(rule: Rule, first: usize, last: usize, refusal: Option<&str>) -> serde_json::Value {
+    serde_json::json!({
+        "rule": rule.id(),
+        "first_line": first,
+        "last_line": last,
+        "rewritten": refusal.is_none(),
+        "refusal": refusal,
+    })
+}
+
+#[test]
+fn activate_then_unqualified_alone_prefixes_the_sheet_and_leaves_the_selects_as_they_are() {
+    let project = Project::new().module(Module::procedural("Module1").source(&hops("Module1")));
+    let bytes = Package::new(project.build()).build();
+
+    let body = rewrite_rules(&bytes, "Module1", &[ATU]);
+
+    assert_eq!(
+        body["source"],
+        "Attribute VB_Name = \"Module1\"\r\nSub B()\r\n    \
+         Sheets(\"Data\").Range(\"A1\").Value = 1\r\n    Sheets(\"Other\").Select\r\n    \
+         Range(\"B1\").Select\r\n    Selection.Value = 2\r\n    Range(\"C1\").Select\r\nEnd \
+         Sub\r\n"
+    );
+    assert_eq!(
+        body["findings"],
+        serde_json::json!([
+            outcome(ATU, 3, 4, None),
+            outcome(ATU, 5, 6, Some("kept-last")),
+        ])
+    );
+    assert_eq!(body["rules_not_run"], serde_json::json!([]));
+}
+
+#[test]
+fn both_rules_together_rewrite_each_its_own_findings_in_lints_order() {
+    let project = Project::new().module(Module::procedural("Module1").source(&hops("Module1")));
+    let bytes = Package::new(project.build()).build();
+
+    let body = rewrite_rules(&bytes, "Module1", &[ATU, STS]);
+
+    assert_eq!(
+        body["source"],
+        "Attribute VB_Name = \"Module1\"\r\nSub B()\r\n    \
+         Sheets(\"Data\").Range(\"A1\").Value = 1\r\n    Sheets(\"Other\").Select\r\n    \
+         Range(\"B1\").Value = 2\r\n    Range(\"C1\").Select\r\nEnd Sub\r\n"
+    );
+    assert_eq!(
+        body["findings"],
+        serde_json::json!([
+            outcome(ATU, 3, 4, None),
+            outcome(ATU, 5, 6, Some("kept-last")),
+            outcome(STS, 6, 7, None),
+        ])
+    );
+}
+
+#[test]
+fn every_finding_in_a_document_module_refuses_as_document_module() {
+    let project = Project::new()
+        .module(Module::document("Sheet1").source(&hops("Sheet1")))
+        .module(Module::procedural("Module1").source("Attribute VB_Name = \"Module1\"\r\n"));
+    let bytes = Package::new(project.build()).build();
+
+    let body = rewrite_rules(&bytes, "Sheet1", &[ATU, STS]);
+
+    assert_eq!(body["source"], hops("Sheet1"));
+    assert_eq!(
+        body["findings"],
+        serde_json::json!([
+            outcome(ATU, 3, 4, Some("document-module")),
+            outcome(ATU, 5, 6, Some("kept-last")),
+            outcome(STS, 6, 7, Some("document-module")),
+        ])
+    );
+
+    // The same source in a procedural module is rewritten.
+    let body = rewrite_rules(
+        &Package::new(
+            Project::new()
+                .module(Module::procedural("Module1").source(&hops("Module1")))
+                .build(),
+        )
+        .build(),
+        "Module1",
+        &[ATU, STS],
+    );
+    assert_eq!(body["findings"][0]["rewritten"], true);
+}
