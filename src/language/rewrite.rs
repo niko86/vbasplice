@@ -15,7 +15,7 @@ use std::ops::Range;
 use super::statements::{self, Statement};
 use super::then;
 use super::tokens::{self, Kind, Token};
-use super::{Finding, Host, Rule, select};
+use super::{Finding, Host, Rule, activate, select};
 
 /// Why a finding was not rewritten. The ids are frozen once released.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -37,11 +37,17 @@ pub enum Refusal {
     UnstableRange,
     /// The sheet is not one the rewrite can name wherever it is written.
     UnsupportedSheet,
+    /// The source is a document module's, where a bare reference may name
+    /// the module's own sheet.
+    DocumentModule,
+    /// A sheet's activation, or a select of what may be a sheet, stands
+    /// between a range's select and the one that replaces it.
+    SheetActivation,
 }
 
 impl Refusal {
     /// Every refusal, in the order a rewrite tries its conditions.
-    pub const ALL: [Refusal; 8] = [
+    pub const ALL: [Refusal; 10] = [
         Refusal::KeptLast,
         Refusal::ControlFlow,
         Refusal::Call,
@@ -50,6 +56,8 @@ impl Refusal {
         Refusal::ActiveStateRead,
         Refusal::UnstableRange,
         Refusal::UnsupportedSheet,
+        Refusal::DocumentModule,
+        Refusal::SheetActivation,
     ];
 
     /// The refusal's id, frozen once released.
@@ -63,6 +71,8 @@ impl Refusal {
             Refusal::ActiveStateRead => "active-state-read",
             Refusal::UnstableRange => "unstable-range",
             Refusal::UnsupportedSheet => "unsupported-sheet",
+            Refusal::DocumentModule => "document-module",
+            Refusal::SheetActivation => "sheet-activation",
         }
     }
 
@@ -76,8 +86,8 @@ impl Refusal {
             }
             Refusal::ControlFlow => {
                 "Control does not run straight from this statement to the one that replaces \
-                 it: a loop's edge, a label, a jump, an If, a Select Case, a conditional \
-                 compilation line or a sheet's activation stands between them."
+                 it: a loop's edge, a label, a jump, an If, a Select Case or a conditional \
+                 compilation line stands between them."
             }
             Refusal::Call => {
                 "Between this statement and the one that replaces it, a procedure of the \
@@ -106,6 +116,16 @@ impl Refusal {
             Refusal::UnsupportedSheet => {
                 "The sheet is not given by Sheets(...) or Worksheets(...) with one literal \
                  argument, so written elsewhere it could name another sheet."
+            }
+            Refusal::DocumentModule => {
+                "The module belongs to a sheet or to the workbook, where a bare Range, Cells, \
+                 Rows or Columns can name the module's own sheet and not the active one, so \
+                 nothing in it is rewritten."
+            }
+            Refusal::SheetActivation => {
+                "A sheet is selected or activated, or something that may be a sheet is \
+                 selected, between this statement and the one that replaces it, and a sheet \
+                 remembers its selection."
             }
         }
     }
@@ -225,10 +245,24 @@ pub struct Rewritten {
     pub not_run: Vec<Rule>,
 }
 
-/// The layer's rewrite entry point: `source` with each finding of the rules
-/// in `rules` that have a rewrite either rewritten or refused, where the
-/// source runs in `host` and belongs to a project of which `project` is
-/// true.
+/// What kind of module a source is, as far as a rewrite needs to know: told
+/// to the layer as a plain value by whoever reads the module, as the
+/// project's facts are (ADR-0004).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModuleKind {
+    /// A module that belongs to a sheet or to the workbook. In a worksheet's
+    /// own module a bare `Range(…)`, `Cells(…)`, `Rows(…)` or `Columns(…)`
+    /// names that worksheet and not the active one, and a project's `dir`
+    /// stream does not say which document module is a worksheet's.
+    Document,
+    /// A procedural, class or designer module.
+    Other,
+}
+
+/// The layer's rewrite entry point: `source`, a module of the kind `kind`,
+/// with each finding of the rules in `rules` that have a rewrite either
+/// rewritten or refused, where the source runs in `host` and belongs to a
+/// project of which `project` is true.
 ///
 /// A rule is run, or not run for want of its host, as [`findings`] decides:
 /// those not run are named and their findings are not looked for. A rule
@@ -237,6 +271,7 @@ pub struct Rewritten {
 /// [`findings`]: super::findings
 pub fn rewrite(
     source: &str,
+    kind: ModuleKind,
     host: Option<Host>,
     rules: &[Rule],
     project: &ProjectFacts,
@@ -249,36 +284,92 @@ pub fn rewrite(
         source,
         tokens: &tokens,
     };
-    let mut outcomes = Vec::new();
-    let mut edits = Vec::new();
-    let wanted = Rule::SelectThenSelection;
-    if rules.contains(&wanted) && !not_run.contains(&wanted) {
+    let document = kind == ModuleKind::Document;
+    let wanted = |rule: Rule| rules.contains(&rule) && !not_run.contains(&rule);
+    let procedure = |at: usize| {
+        procedures
+            .iter()
+            .find(|procedure| procedure.contains(&at))
+            .expect("a finding is inside a procedure")
+    };
+    // Each finding with its edits, or why it is refused: select's first,
+    // so that where edits meet it is an activation's finding that yields.
+    let mut found: Vec<(Finding, Result<Vec<Edit<'_>>, Refusal>)> = Vec::new();
+    if wanted(Rule::SelectThenSelection) {
         for at in then::select_then_selection_at(&statements, &procedures) {
-            let procedure = procedures
-                .iter()
-                .find(|procedure| procedure.contains(&at))
-                .expect("a finding is inside a procedure");
-            let refusal = match select::rewrite(&text, &statements, procedure, at, project) {
-                Ok(found) => {
-                    edits.extend(found);
-                    None
-                }
-                Err(refusal) => Some(refusal),
-            };
-            let finding = Finding {
-                rule: wanted,
-                first_line: statements[at].first_line,
-                last_line: statements[at + 1].last_line,
-            };
-            outcomes.push(Outcome { finding, refusal });
+            let done = select::rewrite(&text, &statements, procedure(at), at, project, document);
+            found.push((finding(Rule::SelectThenSelection, &statements, at), done));
         }
     }
+    if wanted(Rule::ActivateThenUnqualified) {
+        for at in then::activate_then_unqualified_at(&statements, &procedures) {
+            let done = activate::rewrite(&text, &statements, procedure(at), at, project, document);
+            found.push((
+                finding(Rule::ActivateThenUnqualified, &statements, at),
+                done,
+            ));
+        }
+    }
+    // No two findings' edits may meet: a source with edits that overlap
+    // would be corrupt. Each rule refuses a statement that the other edits
+    // (an activation's stretch holds no select and no `Selection`, and a
+    // range's holds no sheet's activation), so none should; but where one
+    // would, its finding is refused rather than written, as reading active
+    // state, which is the only way the two could meet.
+    let mut edits: Vec<Edit<'_>> = Vec::new();
+    let mut outcomes = Vec::new();
+    for (finding, done) in found {
+        let refusal = match done {
+            Ok(mine)
+                if mine
+                    .iter()
+                    .any(|edit| edits.iter().any(|other| meet(edit, other))) =>
+            {
+                Some(Refusal::ActiveStateRead)
+            }
+            Ok(mine) => {
+                edits.extend(mine);
+                None
+            }
+            Err(refusal) => Some(refusal),
+        };
+        outcomes.push(Outcome { finding, refusal });
+    }
     // As `findings` orders them: stable, so the order of the rules stays.
-    outcomes.sort_by_key(|outcome| (outcome.finding.first_line, outcome.finding.last_line));
+    outcomes.sort_by_key(|outcome| {
+        let rule = Rule::ALL
+            .iter()
+            .position(|rule| *rule == outcome.finding.rule);
+        (outcome.finding.first_line, outcome.finding.last_line, rule)
+    });
     Rewritten {
         source: apply(source, edits),
         outcomes,
         not_run,
+    }
+}
+
+/// The finding of `rule` whose first statement is `statements[at]`: a "then"
+/// rule's, over it and the next.
+fn finding(rule: Rule, statements: &[Statement<'_>], at: usize) -> Finding {
+    Finding {
+        rule,
+        first_line: statements[at].first_line,
+        last_line: statements[at + 1].last_line,
+    }
+}
+
+/// Whether two edits meet: their spans overlap, or one puts text where the
+/// other begins or inside it, so that the order the two are made in would
+/// matter. An insertion where a deletion ends is after it, and meets
+/// nothing.
+fn meet(one: &Edit<'_>, other: &Edit<'_>) -> bool {
+    let inside = |point: usize, edit: &Edit<'_>| edit.span.start <= point && point < edit.span.end;
+    match (one.span.is_empty(), other.span.is_empty()) {
+        (true, true) => one.span.start == other.span.start,
+        (true, false) => inside(one.span.start, other),
+        (false, true) => inside(other.span.start, one),
+        (false, false) => one.span.start < other.span.end && other.span.start < one.span.end,
     }
 }
 
@@ -296,7 +387,10 @@ pub(super) struct Edit<'a> {
 /// statements, and two findings share a statement only where one's select is
 /// the other's replacing select; the first then edits that statement only
 /// where it begins with `Selection`, and the second refuses such a select.
-/// So an overlap is a fault here, and is never written out.
+/// Findings whose edits would meet are refused before this ([`meet`]). So an
+/// overlap is a fault here, and is never written out. Edits that start at
+/// one place are made in the order given: a finding's two insertions there,
+/// the sheet and its `.`, stay in that order.
 fn apply(source: &str, mut edits: Vec<Edit<'_>>) -> String {
     edits.sort_by_key(|edit| edit.span.start);
     let mut out = String::with_capacity(source.len());
@@ -401,6 +495,13 @@ impl<'a> Text<'_, 'a> {
             span: start..start + word.text.len(),
             text,
         }
+    }
+
+    /// The edits that put `sheet` and `dot`, slices of the source, before
+    /// `word`, in that order.
+    pub(super) fn prefix(&self, word: &Token<'a>, sheet: &'a str, dot: &'a str) -> [Edit<'a>; 2] {
+        let at = self.offset(word);
+        [sheet, dot].map(|text| Edit { span: at..at, text })
     }
 
     /// The edit that deletes `statement`.

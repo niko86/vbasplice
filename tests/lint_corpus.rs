@@ -49,7 +49,8 @@ use std::path::{Path, PathBuf};
 
 use support::fixture::{Host as Kind, Module, Package, Project};
 use vbasplice::fingerprint::{self, Scheme};
-use vbasplice::language::{self, Host, ProjectFacts, Refusal, Rule};
+use vbasplice::language::{self, Host, ModuleKind, ProjectFacts, Refusal, Rule};
+use vbasplice::modules::ModuleType;
 use vbasplice::{Opened, open};
 
 /// The variable naming the directory the corpus lives in. Unset is a machine
@@ -270,7 +271,12 @@ fn survey(root: &Path, tokens: Tokenizer) -> Survey {
                 continue;
             }
             let fingerprint = fingerprint::module(Scheme::Fp2, name, module_type, &source.text);
-            sources.push((place, *fingerprint.as_bytes(), source.text.clone()));
+            // The layer is told a document module as the verb tells it.
+            let kind = match module_type {
+                ModuleType::Document => ModuleKind::Document,
+                _ => ModuleKind::Other,
+            };
+            sources.push((place, *fingerprint.as_bytes(), source.text.clone(), kind));
             let new = fingerprinted.insert(*fingerprint.as_bytes());
             // A rule about a host is run only on that host's packages, so a
             // module is counted for it in the first package of that host to
@@ -339,11 +345,11 @@ fn rewrite(
     seen: &mut Rewritten,
     package: usize,
     host: Option<Host>,
-    sources: &[(usize, [u8; 32], String)],
+    sources: &[(usize, [u8; 32], String, ModuleKind)],
     tokens: Tokenizer,
 ) {
     let wanted: Vec<Rule> = survey.rewrites.iter().map(|count| count.rule).collect();
-    let facts = ProjectFacts::of(sources.iter().map(|(_, _, text)| text.as_str()));
+    let facts = ProjectFacts::of(sources.iter().map(|(_, _, text, _)| text.as_str()));
     let key: Facts = (
         facts
             .procedures
@@ -352,8 +358,8 @@ fn rewrite(
             .collect(),
         facts.event_handler,
     );
-    for (place, fingerprint, source) in sources {
-        let rewritten = language::rewrite(source, host, &wanted, &facts);
+    for (place, fingerprint, source, kind) in sources {
+        let rewritten = language::rewrite(source, *kind, host, &wanted, &facts);
         for count in &mut survey.rewrites {
             let rule = count.rule;
             if rewritten.not_run.contains(&rule)
@@ -948,7 +954,10 @@ fn a_module_is_rewritten_once_for_each_distinct_set_of_its_projects_facts() {
 
     // In A, the first select is rewritten and the second kept as the last.
     // In D, the first is refused for Ruff's handler, and the second is kept.
-    assert_eq!(survey.rewrites(STS), Some((2, 1, [2, 0, 0, 0, 1, 0, 0, 0])));
+    assert_eq!(
+        survey.rewrites(STS),
+        Some((2, 1, [2, 0, 0, 0, 1, 0, 0, 0, 0, 0]))
+    );
     // Every rule with a rewrite has its table, and no other rule has one.
     let with: Vec<Rule> = survey.rewrites.iter().map(|count| count.rule).collect();
     let expected: Vec<Rule> = Rule::ALL
@@ -984,7 +993,10 @@ fn a_project_with_a_source_that_does_not_decode_is_counted_and_not_rewritten() {
     assert_eq!(survey.unrewritten, 1);
     // Only B's Stint: its first select refused for Ruff's handler, and its
     // second kept as the last.
-    assert_eq!(survey.rewrites(STS), Some((1, 0, [1, 0, 0, 0, 1, 0, 0, 0])));
+    assert_eq!(
+        survey.rewrites(STS),
+        Some((1, 0, [1, 0, 0, 0, 1, 0, 0, 0, 0, 0]))
+    );
     // Lint reads Stint where it decodes, as it always did.
     assert_eq!(survey.rule(STS), Some((2, 1)));
     assert_eq!(verdict(&survey), Ok(()));
@@ -1056,6 +1068,21 @@ the project declares, and whether it handles a selection or sheet-activation eve
     active-state-read                 0
     unstable-range                    0
     unsupported-sheet                 0
+    document-module                   0
+    sheet-activation                  0
+  activate-then-unqualified, found in 0 distinct pairs of a module and its project's facts
+    outcome                    findings
+    rewritten                         0
+    kept-last                         0
+    control-flow                      0
+    call                              0
+    resume-next-in-force              0
+    event-handler                     0
+    active-state-read                 0
+    unstable-range                    0
+    unsupported-sheet                 0
+    document-module                   0
+    sheet-activation                  0
 1 rewritten sources' tokens do not concatenate back to them
   package 1, module 1: the tokens agree for the first 68 of 140 bytes
 ";

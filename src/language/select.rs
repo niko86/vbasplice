@@ -22,13 +22,15 @@ use super::then::{ends_in_select, hops_sheet, loop_edge, numbered, opener, speci
 use super::tokens::{Kind, Token};
 
 /// The edits that rewrite the finding whose select is `statements[at]`, in
-/// `procedure`, or why it is refused.
+/// `procedure` of a document module's source where `document` holds, or why
+/// it is refused.
 pub(super) fn rewrite<'a>(
     text: &Text<'_, 'a>,
     statements: &[Statement<'a>],
     procedure: &Range<usize>,
     at: usize,
     project: &ProjectFacts,
+    document: bool,
 ) -> Result<Vec<Edit<'a>>, Refusal> {
     let select = &statements[at];
     let words = select.words();
@@ -48,7 +50,6 @@ pub(super) fn rewrite<'a>(
     if !unlabelled
         || select.starts_with("If")
         || stretch.iter().any(|statement| jumps(text, statement))
-        || between.iter().any(moves_sheet)
     {
         return Err(Refusal::ControlFlow);
     }
@@ -72,6 +73,15 @@ pub(super) fn rewrite<'a>(
     }
     if !stable(range, stretch) {
         return Err(Refusal::UnstableRange);
+    }
+    if document {
+        return Err(Refusal::DocumentModule);
+    }
+    // Last, so that a finding is counted here only where nothing else
+    // refuses it: the findings a later loosening of this one condition could
+    // reach.
+    if between.iter().any(moves_sheet) {
+        return Err(Refusal::SheetActivation);
     }
     let named = text.of(range);
     let mut edits = vec![text.delete(select)];
@@ -131,7 +141,7 @@ fn seen_range(words: &[Token<'_>]) -> bool {
 /// at an `On … GoTo` or `On … GoSub` that is not `On Error`; and at
 /// `DoEvents` anywhere in it, which hands control to whatever events are
 /// waiting, the user's clicks included.
-fn jumps(text: &Text<'_, '_>, statement: &Statement<'_>) -> bool {
+pub(super) fn jumps(text: &Text<'_, '_>, statement: &Statement<'_>) -> bool {
     const JUMPS: [&str; 11] = [
         "If", "ElseIf", "Else", "Select", "Case", "GoTo", "GoSub", "Return", "Resume", "Exit",
         "Stop",
@@ -166,7 +176,7 @@ fn moves_sheet(statement: &Statement<'_>) -> bool {
 /// on its object; or holds `Run`, as `Application.Run` or alone, `CallByName`
 /// or `RaiseEvent`. A variable or a member that shares a procedure's name
 /// refuses too.
-fn calls(statement: &Statement<'_>, project: &ProjectFacts) -> bool {
+pub(super) fn calls(statement: &Statement<'_>, project: &ProjectFacts) -> bool {
     statement.words().iter().any(|word| {
         word.kind == Kind::Identifier
             && (project.declares(word.text)
@@ -180,7 +190,7 @@ fn calls(statement: &Statement<'_>, project: &ProjectFacts) -> bool {
 /// from `from` on, read as `resume-next-unrestored` reads one: from the
 /// statement that holds it to the first later one in the text that holds an
 /// `On Error GoTo` to `0` or to a label.
-fn resume_next_in_force(statements: &[Statement<'_>], from: usize) -> bool {
+pub(super) fn resume_next_in_force(statements: &[Statement<'_>], from: usize) -> bool {
     let mut in_force = false;
     statements.iter().enumerate().any(|(at, statement)| {
         if statement.holds(&["On", "Error", "Resume", "Next"]) {
@@ -197,8 +207,9 @@ fn resume_next_in_force(statements: &[Statement<'_>], from: usize) -> bool {
 /// there; `ActiveCell`, `ActiveSheet` or `ActiveWindow` anywhere, since a
 /// paste onto the active sheet lands at the selection and a select scrolls
 /// the window; a `[…]` or `Evaluate`, which may read either; `SendKeys`; and
-/// a `.Goto` or an `.Activate` of anything, which move the selection or the
-/// active cell themselves.
+/// a `.Goto` or an `.Activate` of anything but a sheet as `hops_sheet` sees
+/// one, which move the selection or the active cell themselves. A sheet's
+/// activation is `sheet-activation`'s, tried last.
 fn reads_active_state(statement: &Statement<'_>) -> bool {
     let words = statement.words();
     let with = words.first().is_some_and(|first| is(first, "With"));
@@ -215,12 +226,12 @@ fn reads_active_state(statement: &Statement<'_>) -> bool {
             .any(|name| is(word, name))
             || word.kind == Kind::ForeignName
     }) || statement.holds_member("Goto")
-        || statement.holds_member("Activate")
+        || (statement.holds_member("Activate") && !hops_sheet(words))
 }
 
 /// Excel's own names that a range may be built from, which no statement
 /// assigns to.
-const EXCELS: [&str; 12] = [
+pub(super) const EXCELS: [&str; 12] = [
     "Range",
     "Cells",
     "Rows",
@@ -284,7 +295,7 @@ fn stable(range: &[Token<'_>], stretch: &[Statement<'_>]) -> bool {
 }
 
 /// The name a statement assigns to, as [`stable`] reads one.
-fn assigned<'t, 'a>(words: &'t [Token<'a>]) -> Option<&'t Token<'a>> {
+pub(super) fn assigned<'t, 'a>(words: &'t [Token<'a>]) -> Option<&'t Token<'a>> {
     let mut rest = words;
     if let [erase, name, ..] = rest
         && is(erase, "Erase")

@@ -82,7 +82,7 @@ fn help_rules_lists_both_as_about_excel() {
     );
     assert!(
         rows.contains(
-            &"activate-then-unqualified\texcel\tno\tA statement that selects or activates a \
+            &"activate-then-unqualified\texcel\tyes\tA statement that selects or activates a \
               sheet, followed by one that uses a bare Range or Cells."
         ),
         "{rows:?}"

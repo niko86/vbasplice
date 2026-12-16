@@ -33,6 +33,7 @@ const CASES: &[Case] = &[
                   Selection.Value = 42\n    Range(\"C3\").Select\nEnd Sub\n",
         other: "Option Explicit\n\nSub Macro()\n    Range(\"B2\").Value = 42\n    \
                 Range(\"C3\").Select\nEnd Sub\n",
+        sheet1: None,
         expect: Expect::Equal,
         holds: &["sheet \"Data\" selection $C$3", "B2 42 \"42\""],
     },
@@ -42,6 +43,7 @@ const CASES: &[Case] = &[
         written: "Option Explicit\n\nSub Macro()\n    Range(\"B2\").Select\n    \
                   Selection.Value = 42\nEnd Sub\n",
         other: "Option Explicit\n\nSub Macro()\n    Range(\"B2\").Value = 42\nEnd Sub\n",
+        sheet1: None,
         expect: Expect::Unequal,
         holds: &["B2 42 \"42\""],
     },
@@ -52,6 +54,7 @@ const CASES: &[Case] = &[
                   Range(\"A1\").Value = 1\n    Worksheets(\"First\").Activate\nEnd Sub\n",
         other: "Option Explicit\n\nSub Macro()\n    Worksheets(\"Second\").Activate\n    \
                 Range(\"A1\").Value = 1\nEnd Sub\n",
+        sheet1: None,
         expect: Expect::Unequal,
         holds: &["A1 1 \"1\""],
     },
@@ -60,6 +63,7 @@ const CASES: &[Case] = &[
         sheets: &["Data"],
         written: "Option Explicit\n\nSub Macro()\n    Range(\"A1\").Formula = \"=1+1\"\nEnd Sub\n",
         other: "Option Explicit\n\nSub Macro()\n    Range(\"A1\").Value = 2\nEnd Sub\n",
+        sheet1: None,
         expect: Expect::Unequal,
         holds: &[],
     },
@@ -70,6 +74,7 @@ const CASES: &[Case] = &[
                   Range(\"B1\").Formula = \"=1+1\"\nEnd Sub\n",
         other: "Option Explicit\n\nSub Macro()\n    Cells(1, 1).Formula = \"=1/0\"\n    \
                 Cells(1, 2).Formula = \"=1+1\"\nEnd Sub\n",
+        sheet1: None,
         expect: Expect::Equal,
         holds: &["A1 error 2007 \"=1/0\"", "B1 2 \"=1+1\""],
     },
@@ -81,6 +86,7 @@ const CASES: &[Case] = &[
         other: "Option Explicit\n\nSub Macro()\n    Worksheets(\"Second\").Activate\n    \
                 Range(\"A1\").Select\n    Range(\"B2\").Value = 1\n    \
                 Worksheets(\"First\").Activate\n    Range(\"A1\").Select\nEnd Sub\n",
+        sheet1: None,
         expect: Expect::Equal,
         holds: &[
             "active \"First\"",
@@ -323,6 +329,7 @@ fn a_case_holds_where_its_states_are_equal_or_unequal_as_it_says_and_hold_its_it
         sheets: &["Data"],
         written: "",
         other: "",
+        sheet1: None,
         expect,
         holds,
     };

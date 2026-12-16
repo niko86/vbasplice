@@ -136,7 +136,7 @@ fn the_rewrite_column_says_yes_for_each_rule_rewrite_takes_in_both_shapes() {
         .filter(|row| row.split('\t').nth(2) == Some("yes"))
         .map(|row| row.split('\t').next().unwrap())
         .collect();
-    assert_eq!(yes, ["select-then-selection"]);
+    assert_eq!(yes, ["select-then-selection", "activate-then-unqualified"]);
     assert!(
         rows.lines()
             .all(|row| matches!(row.split('\t').nth(2), Some("yes" | "no"))),
@@ -151,7 +151,7 @@ fn the_rewrite_column_says_yes_for_each_rule_rewrite_takes_in_both_shapes() {
         .filter(|rule| rule["rewrite"] == true)
         .map(|rule| rule["id"].as_str().unwrap())
         .collect();
-    assert_eq!(yes, ["select-then-selection"]);
+    assert_eq!(yes, ["select-then-selection", "activate-then-unqualified"]);
 }
 
 #[test]

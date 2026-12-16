@@ -8,12 +8,12 @@
 //! and the findings rewritten or refused must be the very findings `lint`
 //! gives.
 
-use vbasplice::language::{self, Host, ProjectFacts, Refusal, Rule};
+use vbasplice::language::{self, Host, ModuleKind, ProjectFacts, Refusal, Rule};
 
 /// The refusal ids and their sentences, transcribed and not derived, as the
 /// rule ids are pinned: an id is frozen once released, so a rename fails
 /// here.
-const REFUSALS: [(&str, Refusal, &str); 8] = [
+const REFUSALS: [(&str, Refusal, &str); 10] = [
     (
         "kept-last",
         Refusal::KeptLast,
@@ -24,8 +24,8 @@ const REFUSALS: [(&str, Refusal, &str); 8] = [
         "control-flow",
         Refusal::ControlFlow,
         "Control does not run straight from this statement to the one that replaces it: \
-         a loop's edge, a label, a jump, an If, a Select Case, a conditional compilation \
-         line or a sheet's activation stands between them.",
+         a loop's edge, a label, a jump, an If, a Select Case or a conditional compilation \
+         line stands between them.",
     ),
     (
         "call",
@@ -66,6 +66,20 @@ const REFUSALS: [(&str, Refusal, &str); 8] = [
         "The sheet is not given by Sheets(...) or Worksheets(...) with one literal \
          argument, so written elsewhere it could name another sheet.",
     ),
+    (
+        "document-module",
+        Refusal::DocumentModule,
+        "The module belongs to a sheet or to the workbook, where a bare Range, Cells, Rows \
+         or Columns can name the module's own sheet and not the active one, so nothing in \
+         it is rewritten.",
+    ),
+    (
+        "sheet-activation",
+        Refusal::SheetActivation,
+        "A sheet is selected or activated, or something that may be a sheet is selected, \
+         between this statement and the one that replaces it, and a sheet remembers its \
+         selection.",
+    ),
 ];
 
 const STS: Rule = Rule::SelectThenSelection;
@@ -94,7 +108,7 @@ fn module(lines: &[&str]) -> String {
 /// not run.
 fn rewrite_with(source: &str, facts: &ProjectFacts) -> Back {
     assert_eq!(language::tokens(source).concat(), source);
-    let rewritten = language::rewrite(source, Some(Host::Excel), &[STS], facts);
+    let rewritten = language::rewrite(source, ModuleKind::Other, Some(Host::Excel), &[STS], facts);
     assert_eq!(rewritten.not_run, []);
     let linted = language::findings(source, Some(Host::Excel), &[STS]).findings;
     let outcomes: Vec<_> = rewritten
@@ -152,12 +166,12 @@ fn every_refusal_has_its_frozen_id_and_sentence_and_no_other_refusal_exists() {
 }
 
 #[test]
-fn only_select_then_selection_has_a_rewrite() {
+fn only_select_then_selection_and_activate_then_unqualified_have_a_rewrite() {
     let with: Vec<Rule> = Rule::ALL
         .into_iter()
         .filter(|rule| rule.has_rewrite())
         .collect();
-    assert_eq!(with, [STS]);
+    assert_eq!(with, [STS, Rule::ActivateThenUnqualified]);
 }
 
 #[test]
@@ -376,7 +390,8 @@ fn outside_excel_the_rule_is_not_run_and_the_source_comes_back_byte_for_byte() {
         "    Range(\"B1\").Select",
     ]);
     for host in [Some(Host::Word), Some(Host::PowerPoint), None] {
-        let rewritten = language::rewrite(&source, host, &[STS], &facts(&[], false));
+        let rewritten =
+            language::rewrite(&source, ModuleKind::Other, host, &[STS], &facts(&[], false));
         assert_eq!(rewritten.source, source);
         assert_eq!(rewritten.outcomes, []);
         assert_eq!(rewritten.not_run, [STS]);
@@ -423,9 +438,6 @@ fn control_that_does_not_run_straight_to_the_next_select_refuses() {
         &["    Select Case n", "        Case 1", "    End Select"],
         &["#If Mac Then", "    n = 1", "#End If"],
         &["    On n GoTo Done"],
-        &["    Sheets(\"Data\").Select"],
-        &["    Worksheets(\"Data\").Activate"],
-        &["    target.Select"],
     ] {
         let mut lines = vec!["    Range(\"A1\").Select", "    Selection.Copy"];
         lines.extend(between);
@@ -448,6 +460,77 @@ fn control_that_does_not_run_straight_to_the_next_select_refuses() {
         ]),
         "control-flow",
     );
+}
+
+#[test]
+fn a_sheet_selected_or_activated_before_the_next_range_selection_refuses_as_sheet_activation() {
+    for between in [
+        "    Sheets(\"Data\").Select",
+        "    Worksheets(\"Data\").Activate",
+        "    target.Select",
+    ] {
+        refused(
+            &module(&[
+                "    Range(\"A1\").Select",
+                "    Selection.Copy",
+                between,
+                "    Range(\"B1\").Select",
+            ]),
+            "sheet-activation",
+        );
+    }
+}
+
+#[test]
+fn a_sheet_activation_is_tried_last_of_the_conditions() {
+    // A hop with each other condition that fails: that one is the refusal.
+    for (also, refusal) in [
+        ("    Next", "control-flow"),
+        ("    Tidy", "call"),
+        ("    On Error Resume Next", "resume-next-in-force"),
+        ("    n = ActiveCell.Value", "active-state-read"),
+    ] {
+        let source = module(&[
+            "    Range(\"A1\").Select",
+            "    Selection.Copy",
+            "    Sheets(\"Data\").Select",
+            also,
+            "    Range(\"B1\").Select",
+        ]);
+        assert_eq!(
+            rewrite_with(&source, &facts(&["A", "Tidy"], false)),
+            (source.clone(), vec![(3, 4, Some(refusal))]),
+            "{also}"
+        );
+    }
+    let source = module(&[
+        "    Range(\"A1\").Select",
+        "    Selection.Copy",
+        "    Sheets(\"Data\").Select",
+        "    Range(\"B1\").Select",
+    ]);
+    assert_eq!(
+        rewrite_with(&source, &facts(&["A"], true)).1,
+        [(3, 4, Some("event-handler"))]
+    );
+    refused(
+        &module(&[
+            "    ws.UsedRange.Select",
+            "    Selection.Copy",
+            "    Sheets(\"Data\").Select",
+            "    Range(\"B1\").Select",
+        ]),
+        "unstable-range",
+    );
+    let back = language::rewrite(
+        &source,
+        ModuleKind::Document,
+        Some(Host::Excel),
+        &[STS],
+        &facts(&["A"], false),
+    );
+    assert_eq!(back.source, source);
+    assert_eq!(back.outcomes[0].refusal, Some(Refusal::DocumentModule));
 }
 
 #[test]

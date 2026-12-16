@@ -10,7 +10,8 @@
 
 use crate::code_page::AssumedCodePage;
 use crate::error::{Error, Result};
-use crate::language::{self, Host, ProjectFacts, Rewritten, Rule};
+use crate::language::{self, Host, ModuleKind, ProjectFacts, Rewritten, Rule};
+use crate::modules::ModuleType;
 use crate::open::VbaProject;
 
 /// One module's source, rewritten.
@@ -65,9 +66,15 @@ impl VbaProject {
         }
         let facts = ProjectFacts::of(sources.iter().map(String::as_str));
         let source = &sources[source.expect("the module found is one of the project's")];
+        // A document module may be a worksheet's, where a bare reference
+        // names that worksheet: the layer is told so, and refuses there.
+        let kind = match wanted.module_type() {
+            ModuleType::Document => ModuleKind::Document,
+            _ => ModuleKind::Other,
+        };
         Ok(ModuleRewrite {
             module: wanted.display_name().to_owned(),
-            rewritten: language::rewrite(source, host, rules, &facts),
+            rewritten: language::rewrite(source, kind, host, rules, &facts),
             host,
             assumed_code_page: modules.assumed_code_page(),
         })

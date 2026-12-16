@@ -7,10 +7,12 @@ The first rewrites (#78) remove a `.Select` or a sheet's `.Activate` and address
   - no loop's opening or closing statement;
   - no line label, `GoTo`, `GoSub`, `Return`, `Resume`, `Exit` or `End`;
   - no block or single-line `If`, and no `Select Case`;
-  - no conditional compilation line;
-  - for a range selection, no sheet activation, since a sheet remembers its selection.
+  - no conditional compilation line.
+- **For a range selection, no sheet is activated before the select that replaces it**, since a sheet remembers its selection. That finding is refused as `sheet-activation`, an id of its own, tried after every other condition, so its count is the findings a later loosening of that one condition could reach.
 - **Nothing in the stretch can read what it set.** The stretch names no procedure the project declares, and holds no `Application.Run`, `CallByName` or `RaiseEvent`. It reads no active state the rewrite does not qualify. No `On Error Resume Next` is in force at it.
 - **No handler can see it go.** The project has no selection or sheet-activation event handler.
+- **It is in no document module.** In a worksheet's own module a bare `Range(…)`, `Cells(…)`, `Rows(…)` or `Columns(…)` names that worksheet, not the active one, so prefixing another sheet onto it changes which cells are written; and a project's `dir` stream does not tell a worksheet's module from the workbook's. Every finding in a document module is refused as `document-module`.
+- **For a sheet activation, the sheet is named the same wherever it is written, and nothing between reads or moves the active sheet unseen.** The sheet is `Sheets(…)` or `Worksheets(…)` with one literal argument, however qualified, or the finding is refused as `unsupported-sheet`. Between it and the activation that replaces it nothing is selected or activated, no workbook is opened or activated, and no sheet is added, copied, moved, deleted or renamed, since each of these can change the active sheet or what the literal names; otherwise the finding is refused as `active-state-read`.
 - **What it selects is seen to be a range that names the same cells wherever it is written.** `Selection` after a sheet's select is a range on that sheet, and after a shape's select it is a drawing object, so what is selected must end in a range's member, such as `Range(…)`, `Cells(…)`, `Offset(…)` or `EntireRow`. It names no active state, uses no variable assigned before the select that replaces it, and is no `UsedRange` or `CurrentRegion`, which a write beside them can grow. Otherwise the finding is refused as `unstable-range`.
 
 Each refused finding carries a frozen reason id, so the corpus count says which condition costs the most.

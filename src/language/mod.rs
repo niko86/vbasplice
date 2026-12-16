@@ -7,6 +7,7 @@
 //! `tests/layering.rs` holds it to. Its primary source is [MS-VBAL], as
 //! [MS-OVBA] is the container code's.
 
+mod activate;
 mod blocks;
 mod rewrite;
 mod rules;
@@ -17,7 +18,7 @@ mod tokens;
 
 use self::statements::Statement;
 
-pub use self::rewrite::{Outcome, ProjectFacts, Refusal, Rewritten, rewrite};
+pub use self::rewrite::{ModuleKind, Outcome, ProjectFacts, Refusal, Rewritten, rewrite};
 
 /// The Office application a VBA project runs in. The layer is told it, as a
 /// value of its own, by whoever knows where the source came from: nothing in
@@ -239,7 +240,10 @@ impl Rule {
 
     /// Whether [`rewrite`] has a rewrite for the rule's findings.
     pub fn has_rewrite(self) -> bool {
-        self == Rule::SelectThenSelection
+        matches!(
+            self,
+            Rule::SelectThenSelection | Rule::ActivateThenUnqualified
+        )
     }
 
     /// The rule with the id `id`, or `None` for an id no rule has. An id is

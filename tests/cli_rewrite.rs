@@ -97,15 +97,81 @@ fn rewrite_with_a_rule_that_has_no_rewrite_is_a_usage_error() {
         &Package::new(project().build()).build(),
     );
 
-    for id in [
-        "activate-then-unqualified",
-        "activecell-use",
-        "no-such-rule",
-    ] {
+    for id in ["copy-paste-special", "activecell-use", "no-such-rule"] {
         let out = run(&["rewrite", &path, "Module1", "--rule", id]);
 
         assert_eq!(exit_code(&out), 2, "{id}");
         assert!(stderr(&out).contains(id), "{id}: {}", stderr(&out));
         assert_eq!(stdout(&out), "", "{id}");
     }
+}
+
+/// One module: `Data` activated on line 3 and replaced on line 5 by `Other`,
+/// whose activation is kept; a range selected on line 6 and replaced on
+/// line 8.
+const HOPS: &str = "Attribute VB_Name = \"Module1\"\r\nSub A()\r\n    Sheets(\"Data\").Activate\r\n    \
+                    Range(\"A1\").Value = 1\r\n    Sheets(\"Other\").Activate\r\n    \
+                    Range(\"B1\").Select\r\n    Selection.Value = 2\r\n    Range(\"C1\").Select\r\nEnd \
+                    Sub\r\n";
+
+#[test]
+fn rewrite_takes_activate_then_unqualified_alone_and_with_select_then_selection() {
+    let path = file(
+        "rewrite-activate.xlsm",
+        &Package::new(
+            Project::new()
+                .module(Module::procedural("Module1").source(HOPS))
+                .build(),
+        )
+        .build(),
+    );
+
+    let alone = run(&[
+        "rewrite",
+        &path,
+        "Module1",
+        "--rule",
+        "activate-then-unqualified",
+    ]);
+    assert_eq!(exit_code(&alone), 0, "{}", stderr(&alone));
+    assert_eq!(
+        stdout(&alone),
+        "Attribute VB_Name = \"Module1\"\r\nSub A()\r\n    \
+         Sheets(\"Data\").Range(\"A1\").Value = 1\r\n    Sheets(\"Other\").Activate\r\n    \
+         Range(\"B1\").Select\r\n    Selection.Value = 2\r\n    Range(\"C1\").Select\r\nEnd \
+         Sub\r\n"
+    );
+
+    let both = run(&[
+        "rewrite",
+        &path,
+        "Module1",
+        "--rule",
+        "activate-then-unqualified",
+        "--rule",
+        "select-then-selection",
+        "--json",
+    ]);
+    assert_eq!(exit_code(&both), 0, "{}", stderr(&both));
+    let answer = json(&both);
+    assert_eq!(
+        answer["source"],
+        "Attribute VB_Name = \"Module1\"\r\nSub A()\r\n    \
+         Sheets(\"Data\").Range(\"A1\").Value = 1\r\n    Sheets(\"Other\").Activate\r\n    \
+         Range(\"B1\").Value = 2\r\n    Range(\"C1\").Select\r\nEnd Sub\r\n"
+    );
+    let refusals: Vec<&serde_json::Value> = answer["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|finding| &finding["refusal"])
+        .collect();
+    assert_eq!(
+        refusals,
+        [
+            &serde_json::json!(null),
+            &"kept-last".into(),
+            &serde_json::json!(null)
+        ]
+    );
 }
