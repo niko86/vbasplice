@@ -6,6 +6,7 @@
 //! `tests/layering.rs` holds it to. Its primary source is [MS-VBAL], as
 //! [MS-OVBA] is the container code's.
 
+mod blocks;
 mod rules;
 mod statements;
 mod then;
@@ -74,11 +75,19 @@ pub enum Rule {
     ActivecellUse,
     /// A statement that calls Excel's `.PasteSpecial`.
     CopyPasteSpecial,
+    /// A statement inside a loop that calls Excel's `.Select` or `.Activate`.
+    SelectInLoop,
+    /// A statement inside a loop that assigns to a cell of Excel's.
+    CellWriteInLoop,
+    /// A statement inside a loop that looks a sheet of Excel's up by a string.
+    SheetLookupInLoop,
+    /// A statement inside a loop that deletes rows of Excel's.
+    DeleteRowsInLoop,
 }
 
 impl Rule {
     /// Every rule, in the order they are listed.
-    pub const ALL: [Rule; 7] = [
+    pub const ALL: [Rule; 11] = [
         Rule::OptionExplicitMissing,
         Rule::ResumeNextUnrestored,
         Rule::IntegerDeclared,
@@ -86,6 +95,10 @@ impl Rule {
         Rule::ActivateThenUnqualified,
         Rule::ActivecellUse,
         Rule::CopyPasteSpecial,
+        Rule::SelectInLoop,
+        Rule::CellWriteInLoop,
+        Rule::SheetLookupInLoop,
+        Rule::DeleteRowsInLoop,
     ];
 
     /// The rule's id, frozen once released.
@@ -98,6 +111,10 @@ impl Rule {
             Rule::ActivateThenUnqualified => "activate-then-unqualified",
             Rule::ActivecellUse => "activecell-use",
             Rule::CopyPasteSpecial => "copy-paste-special",
+            Rule::SelectInLoop => "select-in-loop",
+            Rule::CellWriteInLoop => "cell-write-in-loop",
+            Rule::SheetLookupInLoop => "sheet-lookup-in-loop",
+            Rule::DeleteRowsInLoop => "delete-rows-in-loop",
         }
     }
 
@@ -134,6 +151,24 @@ impl Rule {
                 "The statement calls PasteSpecial, which goes through the clipboard; \
                  assigning the values, or copying to a destination, does not."
             }
+            Rule::SelectInLoop => {
+                "The statement calls Select or Activate inside a loop, so the selection \
+                 moves on every pass; a range addressed directly needs neither."
+            }
+            Rule::CellWriteInLoop => {
+                "The statement writes a cell inside a loop, which is a call into the sheet \
+                 on every pass; an array filled in the loop and written once is one call."
+            }
+            Rule::SheetLookupInLoop => {
+                "The statement looks a sheet up by its name inside a loop, so the name is \
+                 searched for on every pass; a variable set before the loop is looked up \
+                 once."
+            }
+            Rule::DeleteRowsInLoop => {
+                "The statement deletes rows inside a loop, so the sheet is rearranged on \
+                 every pass; rows gathered in the loop and deleted after it are deleted \
+                 once."
+            }
         }
     }
 
@@ -156,6 +191,19 @@ impl Rule {
             }
             Rule::ActivecellUse => "A statement that uses ActiveCell.",
             Rule::CopyPasteSpecial => "A statement that calls .PasteSpecial.",
+            Rule::SelectInLoop => "A statement inside a loop that calls .Select or .Activate.",
+            Rule::CellWriteInLoop => {
+                "A statement inside a loop that assigns to a Cells(...) or Range(...), or to \
+                 its value or formula."
+            }
+            Rule::SheetLookupInLoop => {
+                "A statement inside a loop that looks a sheet up by a string: \
+                 Sheets(\"...\") or Worksheets(\"...\")."
+            }
+            Rule::DeleteRowsInLoop => {
+                "A statement inside a loop that deletes rows: Rows(...).Delete or \
+                 .EntireRow.Delete."
+            }
         }
     }
 
@@ -170,7 +218,11 @@ impl Rule {
             Rule::SelectThenSelection
             | Rule::ActivateThenUnqualified
             | Rule::ActivecellUse
-            | Rule::CopyPasteSpecial => Some(Host::Excel),
+            | Rule::CopyPasteSpecial
+            | Rule::SelectInLoop
+            | Rule::CellWriteInLoop
+            | Rule::SheetLookupInLoop
+            | Rule::DeleteRowsInLoop => Some(Host::Excel),
         }
     }
 
@@ -234,6 +286,11 @@ pub fn findings(source: &str, host: Option<Host>, rules: &[Rule]) -> Found {
     findings.extend(then::activate_then_unqualified(&statements, &procedures));
     findings.extend(rules::activecell_use(&statements));
     findings.extend(rules::copy_paste_special(&statements));
+    let places = blocks::read(&statements, &procedures);
+    findings.extend(rules::select_in_loop(&statements, &places));
+    findings.extend(rules::cell_write_in_loop(&statements, &places));
+    findings.extend(rules::sheet_lookup_in_loop(&statements, &places));
+    findings.extend(rules::delete_rows_in_loop(&statements, &places));
     findings.retain(|finding| run.contains(&finding.rule));
     // Stable, so findings on the same lines stay in the order of their rules.
     findings.sort_by_key(|finding| (finding.first_line, finding.last_line));

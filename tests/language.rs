@@ -10,7 +10,7 @@ use vbasplice::language::{self, Host, Rule};
 /// The rule ids and their sentences, transcribed and not derived, as the
 /// exit-code table is pinned: an id is frozen once released, so a rename
 /// fails here.
-const RULES: [(&str, Rule, &str); 7] = [
+const RULES: [(&str, Rule, &str); 11] = [
     (
         "option-explicit-missing",
         Rule::OptionExplicitMissing,
@@ -53,6 +53,30 @@ const RULES: [(&str, Rule, &str); 7] = [
         Rule::CopyPasteSpecial,
         "The statement calls PasteSpecial, which goes through the clipboard; assigning the \
          values, or copying to a destination, does not.",
+    ),
+    (
+        "select-in-loop",
+        Rule::SelectInLoop,
+        "The statement calls Select or Activate inside a loop, so the selection moves on \
+         every pass; a range addressed directly needs neither.",
+    ),
+    (
+        "cell-write-in-loop",
+        Rule::CellWriteInLoop,
+        "The statement writes a cell inside a loop, which is a call into the sheet on every \
+         pass; an array filled in the loop and written once is one call.",
+    ),
+    (
+        "sheet-lookup-in-loop",
+        Rule::SheetLookupInLoop,
+        "The statement looks a sheet up by its name inside a loop, so the name is searched \
+         for on every pass; a variable set before the loop is looked up once.",
+    ),
+    (
+        "delete-rows-in-loop",
+        Rule::DeleteRowsInLoop,
+        "The statement deletes rows inside a loop, so the sheet is rearranged on every \
+         pass; rows gathered in the loop and deleted after it are deleted once.",
     ),
 ];
 

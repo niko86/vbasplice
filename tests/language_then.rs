@@ -211,10 +211,11 @@ fn neither_matches_across_a_loops_opening_or_closing_statement() {
     ] {
         let source = module(&["    Range(\"A1\").Select", edge, "    Selection.Copy"]);
         assert_eq!(in_excel(&source), [], "{edge}");
+        // A read, since a cell written inside a loop is another rule's.
         let source = module(&[
             "    Sheets(\"Data\").Select",
             edge,
-            "    Range(\"A1\").Value = 1",
+            "    n = Range(\"A1\").Value",
         ]);
         assert_eq!(in_excel(&source), [], "{edge}");
     }
@@ -245,7 +246,16 @@ fn two_statements_inside_one_loop_are_a_pair() {
         "        Selection.Copy",
         "    Next i",
     ]);
-    assert_eq!(in_excel(&source), [(ACTIVATE, 4, 5), (SELECT, 5, 6)]);
+    // Each `.Select` inside the loop is `select-in-loop`'s too.
+    assert_eq!(
+        in_excel(&source),
+        [
+            ("select-in-loop", 4, 4),
+            (ACTIVATE, 4, 5),
+            ("select-in-loop", 5, 5),
+            (SELECT, 5, 6)
+        ]
+    );
 }
 
 #[test]
@@ -455,4 +465,42 @@ fn each_is_run_alone_where_it_alone_is_wanted() {
     };
     assert_eq!(lines(SELECT), [(4, 5)]);
     assert_eq!(lines(ACTIVATE), [(3, 4)]);
+}
+
+/// The block reader takes `If c Then For …` to open a loop, so it is a
+/// loop's edge here too.
+#[test]
+fn a_single_line_if_that_opens_or_closes_a_loop_is_a_loops_edge() {
+    for edge in [
+        "    If ok Then For i = 1 To Cells(1, 1).Value",
+        "    If ok Then Do While Cells(i, 1).Value <> \"\"",
+        "    If ok Then n = 1 Else For Each cell In Range(\"A1:A9\")",
+    ] {
+        let source = module(&["    Sheets(\"Data\").Select", edge]);
+        assert_eq!(in_excel(&source), [], "{edge}");
+    }
+    for edge in ["    If done Then Next", "    If ok Then Do"] {
+        let source = module(&["    Range(\"A1\").Select", edge, "    Selection.Copy"]);
+        assert_eq!(in_excel(&source), [], "{edge}");
+    }
+    // One that runs no loop's edge is a statement like another.
+    let source = module(&[
+        "    Sheets(\"Data\").Select",
+        "    If ok Then Range(\"A1\").Value = 1",
+    ]);
+    assert_eq!(in_excel(&source), [(ACTIVATE, 3, 4)]);
+}
+
+#[test]
+fn a_select_inside_a_loop_then_a_statement_on_selection_is_a_finding_of_both_rules() {
+    let source = module(&[
+        "    For i = 1 To 3",
+        "        target.Select",
+        "        Selection.Copy",
+        "    Next i",
+    ]);
+    assert_eq!(
+        in_excel(&source),
+        [("select-in-loop", 4, 4), (SELECT, 4, 5)]
+    );
 }

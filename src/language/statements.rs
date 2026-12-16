@@ -13,22 +13,15 @@ use super::tokens::{self, Kind, Token};
 
 /// One statement, as far as a rule needs it: the lines it starts and ends
 /// on, counted from 1, and its tokens but for whitespace, line continuations
-/// and comments.
+/// and comments. It also keeps the conditional compilation lines that stand
+/// between the statement before it and itself, each by the word after its
+/// `#`: they are no statements, and a reader of blocks has to know where a
+/// branch begins.
 pub(super) struct Statement<'a> {
     pub(super) first_line: usize,
     pub(super) last_line: usize,
-    /// Whether a conditional compilation line stands between the statement
-    /// before and this one.
-    pub(super) after_directive: bool,
     words: Vec<Token<'a>>,
-}
-
-impl<'a> Statement<'a> {
-    /// The statement's tokens, for a rule that looks at how they stand to
-    /// one another.
-    pub(super) fn words(&self) -> &[Token<'a>] {
-        &self.words
-    }
+    directives: Vec<&'a str>,
 }
 
 impl<'a> Statement<'a> {
@@ -58,6 +51,44 @@ impl<'a> Statement<'a> {
                     .map(|word| word.text)
                     .collect()
             })
+    }
+
+    /// The statement's tokens.
+    pub(super) fn words(&self) -> &[Token<'a>] {
+        &self.words
+    }
+
+    /// The word after the `#` of each conditional compilation line between
+    /// the statement before and this one, in order.
+    pub(super) fn directives(&self) -> &[&'a str] {
+        &self.directives
+    }
+
+    /// The statements this one holds, each as its tokens: itself, or what a
+    /// single-line `If` runs.
+    ///
+    /// `If` is a flat statement here, so the whole of `If c Then a Else b`
+    /// is one ([MS-VBAL] 5.4.2.9), and the `Then` of a block `If` ends its
+    /// statement ([MS-VBAL] 5.4.2.8). `Then` and `Else` are reserved
+    /// ([MS-VBAL] 3.3.5.2), so the statement is cut at each, and the
+    /// condition before the first `Then` is left out: `If Cells(1, 1) = 2
+    /// Then` compares and assigns nothing. A line number before the
+    /// statement ([MS-VBAL] 5.4.1.1) is left out too.
+    pub(super) fn parts(&self) -> Vec<&[Token<'a>]> {
+        let words = match self.words.first() {
+            Some(number) if number.kind == Kind::Number => &self.words[1..],
+            _ => &self.words[..],
+        };
+        let mut parts: Vec<&[Token<'a>]> = words
+            .split(|word| is(word, "Then") || is(word, "Else"))
+            .collect();
+        let conditional = ["If", "ElseIf"]
+            .iter()
+            .any(|keyword| starts_with(words, &[keyword]));
+        if conditional && parts.len() > 1 {
+            parts.remove(0);
+        }
+        parts
     }
 
     /// Whether the statement holds `keywords` one after another.
@@ -113,8 +144,9 @@ pub(super) fn read<'a>(tokens: &[Token<'a>]) -> Vec<Statement<'a>> {
     // logical line is left out.
     let mut open = false;
     let mut left_out = false;
-    // Whether a conditional compilation line has come since the last
-    // statement began.
+    // The conditional compilation lines since the last statement, and
+    // whether the word of one is still to come.
+    let mut directives: Vec<&'a str> = Vec::new();
     let mut directive = false;
     for token in tokens {
         match token.kind {
@@ -131,6 +163,10 @@ pub(super) fn read<'a>(tokens: &[Token<'a>]) -> Vec<Statement<'a>> {
                 left_out = true;
                 directive = true;
             }
+            Kind::Identifier if directive => {
+                directives.push(token.text);
+                directive = false;
+            }
             _ if left_out => {}
             Kind::Special if token.text == ":" => open = false,
             _ if !open && is(token, "Rem") => left_out = true,
@@ -139,8 +175,8 @@ pub(super) fn read<'a>(tokens: &[Token<'a>]) -> Vec<Statement<'a>> {
                     statements.push(Statement {
                         first_line: line,
                         last_line: line,
-                        after_directive: std::mem::take(&mut directive),
                         words: Vec::new(),
+                        directives: std::mem::take(&mut directives),
                     });
                     open = true;
                 }

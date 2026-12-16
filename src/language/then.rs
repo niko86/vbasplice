@@ -6,8 +6,9 @@
 //! below exactly which tokens it takes for its pattern: what it does not
 //! see to be the pattern is no finding.
 //!
-//! A loop's edge is told here by how a statement begins. The layer has no
-//! block reader yet; once it has one, [`loop_edge`] can give way to it.
+//! A loop's edge is told here by how a statement, or what a single-line
+//! `If` runs, begins: the block reader says how many loops a statement is
+//! inside, and not whether it opens or closes one.
 
 use std::ops::Range;
 
@@ -44,7 +45,10 @@ fn pairs<'s, 'a>(
         .flat_map(|procedure| statements[procedure.clone()].windows(2))
         .map(|pair| (&pair[0], &pair[1]))
         .filter(|(first, second)| {
-            !second.after_directive && !numbered(second) && !loop_edge(first) && !loop_edge(second)
+            second.directives().is_empty()
+                && !numbered(second)
+                && !loop_edge(first)
+                && !loop_edge(second)
         })
 }
 
@@ -57,15 +61,21 @@ fn numbered(statement: &Statement<'_>) -> bool {
         .is_some_and(|word| word.kind == Kind::Number)
 }
 
-/// Whether `statement` opens or closes a loop ([MS-VBAL] 5.4.2): it begins
-/// with `For`, which `For Each` does too, `Do` or `While`, or with `Next`,
-/// `Loop` or `Wend`. Each is reserved ([MS-VBAL] 3.3.5.2), so nothing else
-/// begins with one. Nesting is not followed: nothing here needs to know
-/// which opening a closing belongs to.
+/// Whether `statement` opens or closes a loop ([MS-VBAL] 5.4.2): it, or
+/// what a single-line `If` runs, begins with `For`, which `For Each` does
+/// too, `Do` or `While`, or with `Next`, `Loop` or `Wend`. Each is reserved
+/// ([MS-VBAL] 3.3.5.2), so nothing else begins with one. The parts are the
+/// block reader's, so `If c Then For …` is an edge here as it opens a loop
+/// there. Nesting is not followed: nothing here needs to know which opening
+/// a closing belongs to.
 fn loop_edge(statement: &Statement<'_>) -> bool {
-    ["For", "Do", "While", "Next", "Loop", "Wend"]
-        .iter()
-        .any(|keyword| statement.starts_with(keyword))
+    statement.parts().iter().any(|part| {
+        part.first().is_some_and(|first| {
+            ["For", "Do", "While", "Next", "Loop", "Wend"]
+                .iter()
+                .any(|keyword| is(first, keyword))
+        })
+    })
 }
 
 /// The finding of `rule` over both statements of a pair.

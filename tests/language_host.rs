@@ -11,13 +11,17 @@ use vbasplice::language::{self, Host, Rule};
 const ACTIVECELL: &str = "activecell-use";
 const PASTE: &str = "copy-paste-special";
 
-/// The rules about Excel, in the order they are listed: what is not run
-/// where every rule is wanted and the host is not Excel.
-const ABOUT_EXCEL: [&str; 4] = [
+/// The ids of the rules about Excel, in the order of the rules: what is not
+/// run where the host is not Excel and every rule is wanted.
+const ABOUT_EXCEL: [&str; 8] = [
     "select-then-selection",
     "activate-then-unqualified",
     ACTIVECELL,
     PASTE,
+    "select-in-loop",
+    "cell-write-in-loop",
+    "sheet-lookup-in-loop",
+    "delete-rows-in-loop",
 ];
 
 /// The findings of every rule in `source`, in `host`, as rule id, first line
