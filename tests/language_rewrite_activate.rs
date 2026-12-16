@@ -33,10 +33,13 @@ fn module(lines: &[&str]) -> String {
     source
 }
 
-fn facts(procedures: &[&str], event_handler: bool) -> ProjectFacts {
+/// A project that declares `procedures`, and handles both a selection
+/// change and a sheet's activation where `handles` holds, or neither.
+fn facts(procedures: &[&str], handles: bool) -> ProjectFacts {
     ProjectFacts {
         procedures: procedures.iter().map(|name| (*name).to_owned()).collect(),
-        event_handler,
+        handles_selection_change: handles,
+        handles_sheet_activation: handles,
     }
 }
 
@@ -474,6 +477,71 @@ fn a_project_that_handles_a_selection_or_activation_event_refuses() {
         rewrite_as(&source, ModuleKind::Other, &[ATU], &facts(&["A"], true)),
         (source.clone(), vec![atu(3, 4, Some("event-handler"))])
     );
+}
+
+#[test]
+fn each_rule_is_refused_only_by_a_handler_of_the_event_its_rewrite_could_stop() {
+    // A sheet activated on line 3 and replaced on line 5, which nothing
+    // replaces; a range selected on line 6 and replaced on line 8.
+    let source = module(&[
+        "    Sheets(\"Data\").Activate",
+        "    Range(\"A1\").Value = 1",
+        "    Sheets(\"Other\").Select",
+        "    Range(\"B1\").Select",
+        "    Selection.Value = 2",
+        "    Range(\"C1\").Select",
+    ]);
+    let handles = |selection_change, sheet_activation| ProjectFacts {
+        procedures: vec!["A".to_owned()],
+        handles_selection_change: selection_change,
+        handles_sheet_activation: sheet_activation,
+    };
+    let sts = |refusal| (STS.id(), 6, 7, refusal);
+    let cases = [
+        (
+            handles(false, false),
+            "Option Explicit\r\nSub A()\r\n    Sheets(\"Data\").Range(\"A1\").Value = 1\r\n    \
+             Sheets(\"Other\").Select\r\n    Range(\"B1\").Value = 2\r\n    \
+             Range(\"C1\").Select\r\nEnd Sub\r\n",
+            [None, None],
+        ),
+        (
+            handles(true, false),
+            "Option Explicit\r\nSub A()\r\n    Sheets(\"Data\").Range(\"A1\").Value = 1\r\n    \
+             Sheets(\"Other\").Select\r\n    Range(\"B1\").Select\r\n    \
+             Selection.Value = 2\r\n    Range(\"C1\").Select\r\nEnd Sub\r\n",
+            [None, Some("event-handler")],
+        ),
+        (
+            handles(false, true),
+            "Option Explicit\r\nSub A()\r\n    Sheets(\"Data\").Activate\r\n    \
+             Range(\"A1\").Value = 1\r\n    Sheets(\"Other\").Select\r\n    \
+             Range(\"B1\").Value = 2\r\n    Range(\"C1\").Select\r\nEnd Sub\r\n",
+            [Some("event-handler"), None],
+        ),
+        (
+            handles(true, true),
+            "Option Explicit\r\nSub A()\r\n    Sheets(\"Data\").Activate\r\n    \
+             Range(\"A1\").Value = 1\r\n    Sheets(\"Other\").Select\r\n    \
+             Range(\"B1\").Select\r\n    Selection.Value = 2\r\n    \
+             Range(\"C1\").Select\r\nEnd Sub\r\n",
+            [Some("event-handler"), Some("event-handler")],
+        ),
+    ];
+    for (facts, expected, [activation, select]) in cases {
+        assert_eq!(
+            rewrite_as(&source, ModuleKind::Other, &[ATU, STS], &facts),
+            (
+                expected.to_owned(),
+                vec![
+                    atu(3, 4, activation),
+                    atu(5, 6, Some("kept-last")),
+                    sts(select)
+                ]
+            ),
+            "{facts:?}"
+        );
+    }
 }
 
 #[test]

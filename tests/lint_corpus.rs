@@ -323,7 +323,7 @@ fn survey(root: &Path, tokens: Tokenizer) -> Survey {
 
 /// A project's facts as a rewrite reads them: the names of its procedures
 /// without regard to case or order, and whether it handles an event.
-type Facts = (BTreeSet<String>, bool);
+type Facts = (BTreeSet<String>, bool, bool);
 
 /// What has been rewritten already, so that each pair of a module's fp2
 /// fingerprint and its project's facts is counted once for each rule, and
@@ -356,7 +356,8 @@ fn rewrite(
             .iter()
             .map(|name| name.to_ascii_lowercase())
             .collect(),
-        facts.event_handler,
+        facts.handles_selection_change,
+        facts.handles_sheet_activation,
     );
     for (place, fingerprint, source, kind) in sources {
         let rewritten = language::rewrite(source, *kind, host, &wanted, &facts);

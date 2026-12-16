@@ -131,16 +131,20 @@ impl Refusal {
     }
 }
 
-/// What a rewrite is told about the project its source belongs to: two
-/// plain facts, gathered from every module's source by whoever reads them.
+/// What a rewrite is told about the project its source belongs to: plain
+/// facts, gathered from every module's source by whoever reads them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectFacts {
     /// The name of every procedure the project declares, in every module,
     /// the one rewritten included, without its type suffix.
     pub procedures: Vec<String>,
-    /// Whether the project holds a selection or sheet-activation event
-    /// handler: see [`ProjectFacts::of`].
-    pub event_handler: bool,
+    /// Whether the project holds a handler of a selection change, which a
+    /// removed range select could stop firing: see [`ProjectFacts::of`].
+    pub handles_selection_change: bool,
+    /// Whether the project holds a handler of a sheet's activation or
+    /// deactivation, which a removed sheet activation could stop firing:
+    /// see [`ProjectFacts::of`].
+    pub handles_sheet_activation: bool,
 }
 
 /// The events whose handler a removed select or activation would stop
@@ -184,7 +188,8 @@ impl ProjectFacts {
         });
         ProjectFacts {
             procedures,
-            event_handler,
+            handles_selection_change: event_handler,
+            handles_sheet_activation: event_handler,
         }
     }
 

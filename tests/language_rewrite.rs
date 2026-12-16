@@ -136,10 +136,13 @@ fn rewrite(source: &str) -> Back {
     rewrite_with(source, &facts(&["A"], false))
 }
 
-fn facts(procedures: &[&str], event_handler: bool) -> ProjectFacts {
+/// A project that declares `procedures`, and handles both a selection
+/// change and a sheet's activation where `handles` holds, or neither.
+fn facts(procedures: &[&str], handles: bool) -> ProjectFacts {
     ProjectFacts {
         procedures: procedures.iter().map(|name| (*name).to_owned()).collect(),
-        event_handler,
+        handles_selection_change: handles,
+        handles_sheet_activation: handles,
     }
 }
 
@@ -776,7 +779,7 @@ fn a_projects_facts_are_its_procedures_names_and_whether_it_handles_a_selection_
         "Public Property Get Total() As Long\r\nEnd Property\r\nDeclare PtrSafe Sub Sleep Lib \"k\" (ByVal n As Long)\r\n",
     ]);
     assert_eq!(project.procedures, ["A", "Helper", "Total"]);
-    assert!(!project.event_handler);
+    assert!(!project.handles_selection_change);
 
     for handler in [
         "Worksheet_SelectionChange",
@@ -788,7 +791,7 @@ fn a_projects_facts_are_its_procedures_names_and_whether_it_handles_a_selection_
     ] {
         let source = format!("Private Sub {handler}(ByVal Target As Range)\r\nEnd Sub\r\n");
         let project = ProjectFacts::of(["Sub A()\r\nEnd Sub\r\n", source.as_str()]);
-        assert!(project.event_handler, "{handler}");
+        assert!(project.handles_selection_change, "{handler}");
     }
     for other in [
         "Worksheet_Change",
@@ -798,7 +801,7 @@ fn a_projects_facts_are_its_procedures_names_and_whether_it_handles_a_selection_
     ] {
         let source = format!("Private Sub {other}()\r\nEnd Sub\r\n");
         assert!(
-            !ProjectFacts::of([source.as_str()]).event_handler,
+            !ProjectFacts::of([source.as_str()]).handles_selection_change,
             "{other}"
         );
     }

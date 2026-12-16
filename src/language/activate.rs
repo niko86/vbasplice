@@ -64,7 +64,9 @@ pub(super) fn rewrite<'a>(
     ) {
         return Err(Refusal::ResumeNextInForce);
     }
-    if project.event_handler {
+    // A sheet's activation changes no sheet's selection, so only a handler
+    // of a sheet's activation or deactivation could stop running (ADR-0007).
+    if project.handles_sheet_activation {
         return Err(Refusal::EventHandler);
     }
     if stretch.iter().any(reads_active_state)

@@ -118,7 +118,7 @@ fn each_written_macro_has_its_findings_rewritten_or_refused_as_the_proof_expects
         &[(4, 5, None), (6, 7, None)],
     ];
     for ((name, _, sheet1, written), expected) in WRITTEN.iter().zip(expected) {
-        assert!(!facts(written, *sheet1).event_handler, "{name}");
+        assert!(!facts(written, *sheet1).handles_selection_change, "{name}");
         let back = rewritten(written, *sheet1);
         let outcomes: Vec<(usize, usize, Option<&str>)> = back
             .outcomes

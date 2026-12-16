@@ -63,7 +63,8 @@ const WRITTEN: [(&str, &[&str], &str); 5] = [
 fn rewritten(written: &str) -> language::Rewritten {
     let facts = ProjectFacts {
         procedures: vec!["Macro".to_owned()],
-        event_handler: false,
+        handles_selection_change: false,
+        handles_sheet_activation: false,
     };
     language::rewrite(
         written,
