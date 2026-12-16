@@ -156,8 +156,7 @@ pub(super) fn activate_then_unqualified(
     statements: &[Statement<'_>],
     procedures: &[Range<usize>],
 ) -> Vec<Finding> {
-    pairs(statements, procedures)
-        .filter(|&at| hops_sheet(statements[at].words()) && uses_bare(statements[at + 1].words()))
+    activate_then_unqualified_at(statements, procedures)
         .map(|at| {
             finding(
                 Rule::ActivateThenUnqualified,
@@ -166,6 +165,17 @@ pub(super) fn activate_then_unqualified(
             )
         })
         .collect()
+}
+
+/// Where each finding of `activate-then-unqualified` begins: the index of
+/// its statement that selects or activates a sheet, for the rewrite to start
+/// from.
+pub(super) fn activate_then_unqualified_at<'s>(
+    statements: &'s [Statement<'_>],
+    procedures: &'s [Range<usize>],
+) -> impl Iterator<Item = usize> + 's {
+    pairs(statements, procedures)
+        .filter(|&at| hops_sheet(statements[at].words()) && uses_bare(statements[at + 1].words()))
 }
 
 /// Whether the statement is seen to select or activate a sheet: it ends in

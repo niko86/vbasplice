@@ -15,7 +15,7 @@
 mod support;
 
 use support::proof::{Case, Expect, prove};
-use vbasplice::language::{self, Host, ProjectFacts, Rule};
+use vbasplice::language::{self, Host, ModuleKind, ProjectFacts, Rule};
 
 /// Each case: its name, its sheets, and `Module1` as written. The first
 /// body line of each is line 4.
@@ -67,6 +67,7 @@ fn rewritten(written: &str) -> language::Rewritten {
     };
     language::rewrite(
         written,
+        ModuleKind::Other,
         Some(Host::Excel),
         &[Rule::SelectThenSelection],
         &facts,

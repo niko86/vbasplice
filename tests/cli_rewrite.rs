@@ -97,11 +97,7 @@ fn rewrite_with_a_rule_that_has_no_rewrite_is_a_usage_error() {
         &Package::new(project().build()).build(),
     );
 
-    for id in [
-        "activate-then-unqualified",
-        "activecell-use",
-        "no-such-rule",
-    ] {
+    for id in ["copy-paste-special", "activecell-use", "no-such-rule"] {
         let out = run(&["rewrite", &path, "Module1", "--rule", id]);
 
         assert_eq!(exit_code(&out), 2, "{id}");

@@ -269,7 +269,7 @@ fn no_rule_or_a_rule_with_no_rewrite_is_a_usage_error() {
     for rules in [
         &[][..],
         &[Rule::ActivecellUse],
-        &[STS, Rule::ActivateThenUnqualified],
+        &[STS, Rule::CopyPasteSpecial],
     ] {
         let rendered = render(
             answer::rewrite(open(&bytes).unwrap(), "Module1", None, rules),
