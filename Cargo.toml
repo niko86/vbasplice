@@ -1,6 +1,6 @@
 [package]
 name = "vbasplice"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 # The same floor as xlsplice, so that one toolchain builds both. CI holds it,
 # reading the number from here, in `.github/workflows/test.yml`.
