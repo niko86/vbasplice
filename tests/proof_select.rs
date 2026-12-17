@@ -175,3 +175,30 @@ fn each_written_macro_has_its_findings_rewritten_or_refused_as_the_proof_expects
     }
 }
 
+/// The two cases that select one cell since #112, rewritten, written out by
+/// hand: each statement on `Selection` names the cell's merged area.
+#[test]
+fn the_cases_that_now_select_one_cell_are_rewritten_through_its_merged_area() {
+    for (at, expected) in [
+        (
+            0,
+            "Option Explicit\n\nSub Macro()\n    With Range(\"B2\").MergeArea\n        .Value = \
+             7\n        .NumberFormat = \"0.00\"\n    End With\n    Range(\"D4\").Select\nEnd \
+             Sub\n",
+        ),
+        (
+            3,
+            "Option Explicit\n\nSub Macro()\n    Range(\"A1\").Value = \"a\"\n    \
+             Range(\"A2\").Value = \"b\"\n    Range(\"A2\").MergeArea.Insert Shift:=xlDown\n    \
+             Range(\"A2\").MergeArea.Cells(1, 1).Value = \"new\"\n    Range(\"A1\").Select\nEnd \
+             Sub\n",
+        ),
+    ] {
+        let (name, sheets, sheet1, written) = WRITTEN[at];
+        assert_eq!(
+            rewritten(sheets, sheet1, written).source,
+            expected,
+            "{name}"
+        );
+    }
+}
