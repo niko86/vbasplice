@@ -2,11 +2,11 @@
 
 ADR-0006's select rewrites turn a statement on `Selection` or `ActiveCell` into one on the range selected, `X`. That holds only where selecting `X` makes `Selection` equal `X` and `ActiveCell` its first cell. A merged area breaks both (#110). Selecting any cell of a merged area selects all of it and makes its top-left cell the active cell. A select of several cells that covers part of a merged area is widened to cover all of it. In Excel for Mac, with `B2:C3` merged:
 
-- `Range("C3").Select` then `ActiveCell.Value = 1` writes B2. `Range("C3").Value = 1` writes a cell hidden by the merge, and the 1 is lost.
+- `Range("C3").Select` then `ActiveCell.Value = 1` writes B2. `Range("C3").Value = 1` writes a cell hidden by the merged area, and the 1 is lost.
 - `Range("B2").Select` or `Range("C3").Select` then `Selection.ClearContents` clears the merged area. `Range("B2").ClearContents` stops with error 1004, "We can't do that to a merged cell."
 - `Range("A1:B5").Select` selects `$A$1:$C$5`. `Selection.Value = 1` then writes C1, C4 and C5, which `Range("A1:B5").Value = 1` does not.
 
-Where the merged areas are can rarely be told from the package. 1,990 of the corpus's 1,997 Excel projects have a worksheet with a merged area. Every range selected by a rewritten finding is unqualified, so it lands on whichever sheet is active at run time. Each one that touches a merged area does so on some sheets of its package and not on others. Over the projects whose code merges cells as it runs, every `select-then-activecell` finding is in one. So we decided:
+Where the merged areas are can rarely be told from the package. 1,990 of the corpus's 1,997 Excel projects have a worksheet with a merged area. Every range selected by a rewritten finding is unqualified, so it lands on whichever sheet is active at run time. Each one that touches a merged area does so on some sheets of its package and not on others. Every `select-then-activecell` finding that touches no merged area the package shows is in a project whose source merges cells as it runs. So we decided:
 
 - **Where `X` is a single cell, the rewrite names its merged area at run time:**
   - a statement beginning `Selection` comes to begin `X.MergeArea`;
