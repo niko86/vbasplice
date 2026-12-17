@@ -561,3 +561,44 @@ fn select_then_activecell_is_rewritten_alone_and_together_with_the_other_two_rul
         "{all}"
     );
 }
+
+/// `Module2`: several cells selected on line 3, written through `Selection`
+/// on line 4 and through `ActiveCell` on line 5, and replaced on line 6.
+const SEVERAL_CELLS: &str = "Attribute VB_Name = \"Module2\"\r\nSub B()\r\n    \
+                             Range(\"A1:B5\").Select\r\n    Selection.Value = 1\r\n    \
+                             ActiveCell.Value = 2\r\n    Range(\"D4\").Select\r\nEnd Sub\r\n";
+
+#[test]
+fn a_select_of_several_cells_refuses_as_not_single_cell_and_its_source_comes_back_as_it_was() {
+    let module2 = Module::procedural("Module2").source(SEVERAL_CELLS);
+    let bytes = Package::new(project(vec![module2]).build()).build();
+
+    for rules in [
+        &[STS][..],
+        &[
+            STS,
+            Rule::ActivateThenUnqualified,
+            Rule::SelectThenActivecell,
+        ],
+    ] {
+        let body = json(&render(
+            answer::rewrite(open(&bytes).unwrap(), "Module2", None, rules),
+            JSON,
+        ));
+        assert_eq!(body["source"], SEVERAL_CELLS, "{rules:?}");
+        assert_eq!(
+            body["findings"],
+            serde_json::json!([outcome(STS, 3, 4, Some("not-single-cell"))]),
+            "{rules:?}"
+        );
+        for mode in [TSV, TABLE] {
+            let rendered = render(
+                answer::rewrite(open(&bytes).unwrap(), "Module2", None, rules),
+                mode,
+            );
+            assert_eq!(rendered.stdout, SEVERAL_CELLS.as_bytes(), "{rules:?}");
+            assert_eq!(rendered.stderr, "");
+            assert_eq!(rendered.exit, 0);
+        }
+    }
+}
