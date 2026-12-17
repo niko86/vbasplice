@@ -103,6 +103,8 @@ pub(super) fn rewrite<'a>(
         let Some(name) = leading(statement.words()) else {
             continue;
         };
+        // After a select of the cell `X`, `Selection` is `X`'s merged area
+        // and `ActiveCell` that area's top-left cell (ADR-0008).
         let Some(through) = [
             ("Selection", ".MergeArea"),
             ("ActiveCell", ".MergeArea.Cells(1, 1)"),
