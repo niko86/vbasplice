@@ -114,6 +114,10 @@ _Avoid_: fix, autofix, refactor
 A procedure Excel runs by itself when something happens to a worksheet, the workbook or the application, such as a selection changing or a sheet being activated. It is named for the object and the event, joined by `_`, and it lives in that object's module or in a class that declares the object `WithEvents`.
 _Avoid_: callback, listener, hook, trigger
 
+**Merged area**:
+A block of a worksheet's cells that Excel shows and selects as one cell. Selecting any cell of it selects all of it and makes its top-left cell the active cell, and a selection of several cells that covers part of it is widened to cover all of it. A worksheet saves its merged areas, and a macro can make or undo one as it runs.
+_Avoid_: merged range, merge (as a noun)
+
 ### The contract
 
 **Answer**:
