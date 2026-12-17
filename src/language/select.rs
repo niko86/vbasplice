@@ -83,6 +83,11 @@ pub(super) fn rewrite<'a>(
     if !stable(range, stretch) {
         return Err(Refusal::UnstableRange);
     }
+    // Excel widens a selection of several cells over any merged area it
+    // partly covers, and no expression names what it widens to (ADR-0008).
+    if !single_cell(range) {
+        return Err(Refusal::NotSingleCell);
+    }
     if document {
         return Err(Refusal::DocumentModule);
     }
@@ -122,14 +127,9 @@ fn leading<'t, 'a>(words: &'t [Token<'a>]) -> Option<&'t Token<'a>> {
     }
 }
 
-/// Whether `statement` is on `ActiveCell`: it begins with the name, or with
-/// `With` and the name.
-fn on_activecell(statement: &Statement<'_>) -> bool {
-    leading(statement.words()).is_some_and(|name| is(name, "ActiveCell"))
-}
-
 /// Whether `words`, what comes before a `.Select`, is seen to be a single
-/// cell, so that selecting it makes it the active cell. It is one of:
+/// cell, so that selecting it selects the cell's merged area and makes that
+/// area's top-left cell the active cell. It is one of:
 ///
 /// - `Range("…")` with one string whose text is one A1 address: an optional
 ///   `$`, one to three letters, an optional `$`, and digits. So
@@ -319,8 +319,8 @@ pub(super) fn resume_next_in_force(statements: &[Statement<'_>], from: usize) ->
 /// tried last.
 ///
 /// A statement on `ActiveCell` is let through here whatever `X` is: where
-/// `X` is no single cell, [`stable`] refuses it as `unstable-range`, since
-/// the active cell is then not seen to be `X` (#108).
+/// `X` is no single cell, the finding refuses as `not-single-cell`, since
+/// the active cell is then not seen to be in `X`'s merged area (#112).
 fn reads_active_state(statement: &Statement<'_>) -> bool {
     let words = statement.words();
     let with = words.first().is_some_and(|first| is(first, "With"));
@@ -356,8 +356,7 @@ pub(super) const EXCELS: [&str; 12] = [
 
 /// Whether `range`, what the select selects, means the same cells at every
 /// statement of `stretch` where it is written: it is seen to be a range
-/// ([`seen_range`]), and a single cell ([`single_cell`]) where a statement
-/// of the stretch is on `ActiveCell`; it names no `ActiveCell`, `Selection`,
+/// ([`seen_range`]); it names no `ActiveCell`, `Selection`,
 /// `ActiveSheet` or `ActiveWindow`; where it begins with a `.`, the member of
 /// a `With` block's object, no `With` opens or closes in the stretch; and no
 /// statement of the stretch assigns to a variable it names.
@@ -372,7 +371,6 @@ pub(super) const EXCELS: [&str; 12] = [
 fn stable(range: &[Token<'_>], stretch: &[Statement<'_>]) -> bool {
     let active = ["ActiveCell", "Selection", "ActiveSheet", "ActiveWindow"];
     if !seen_range(range)
-        || (stretch.iter().any(on_activecell) && !single_cell(range))
         || range
             .iter()
             .any(|word| active.iter().any(|name| is(word, name)))

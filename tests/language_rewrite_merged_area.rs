@@ -82,6 +82,17 @@ fn rewrite(source: &str, rules: &[Rule]) -> Back {
     (rewritten.source, outcomes)
 }
 
+/// That `source` comes back byte for byte under `rule`, with one finding of
+/// it on lines 3 to 4 refused as `refusal`.
+#[track_caller]
+fn refused(source: &str, rule: Rule, refusal: &str) {
+    assert_eq!(
+        rewrite(source, &[rule]),
+        (source.to_owned(), vec![(rule.id(), 3, 4, Some(refusal))]),
+        "{source}"
+    );
+}
+
 /// The four edits, each once in one stretch: `Selection` and `ActiveCell`
 /// at a statement's start, and after a `With` there. Either rule's finding
 /// is the select on line 3, so the stretch is rewritten whole under each.
@@ -178,4 +189,114 @@ fn cells_with_an_index_the_stretch_does_not_assign_names_its_merged_area() {
         rewrite(&source, &[STS, SAC]),
         (expected, vec![(STS.id(), 3, 4, None)])
     );
+}
+
+/// What is selected and is not seen to be a single cell: several cells,
+/// rows, columns, a range widened, a defined name, an address on another
+/// sheet, and a range built from a variable. Each is seen to be a range, so
+/// `unstable-range` lets it through.
+const NOT_SINGLE_CELLS: [&str; 18] = [
+    "Range(\"A1:B5\")",
+    "Range(\"A1:A1\")",
+    "Range(\"A1,B2\")",
+    "Range(\"A1\", \"A1\")",
+    "Rows(2)",
+    "Rows(\"4:4\")",
+    "Columns(\"B:C\")",
+    "Cells",
+    "Cells(2)",
+    "Range(\"B2\").EntireRow",
+    "Range(\"B2\").EntireColumn",
+    "Range(\"B2\").Resize(2, 2)",
+    "Range(\"B2\").Resize(1, 1)",
+    "Range(\"A1:B2\").Offset(1, 0)",
+    "Range(\"Total\")",
+    "Range(\"Data!B2\")",
+    "Range(address)",
+    "Range(\"B\" & r)",
+];
+
+#[test]
+fn a_select_not_seen_to_be_a_single_cell_refuses_either_rule_as_not_single_cell() {
+    for range in NOT_SINGLE_CELLS {
+        for (rule, on) in [
+            (STS, "    Selection.Value = 1"),
+            (SAC, "    ActiveCell.Value = 1"),
+        ] {
+            refused(
+                &module(&[
+                    &format!("    {range}.Select"),
+                    on,
+                    "    Range(\"Z1\").Select",
+                ]),
+                rule,
+                "not-single-cell",
+            );
+        }
+    }
+}
+
+/// Before #112 a statement on `ActiveCell` after a select of several cells
+/// refused either rule as `unstable-range`: the active cell was not seen to
+/// be what was selected. That is now the same cause as any other select of
+/// several cells, so it has the same id.
+#[test]
+fn a_statement_on_activecell_after_a_select_of_several_cells_refuses_either_rule_as_not_single_cell()
+ {
+    refused(
+        &module(&[
+            "    Range(\"A1:B2\").Select",
+            "    Selection.Copy",
+            "    ActiveCell.Value = 1",
+            "    Range(\"Z1\").Select",
+        ]),
+        STS,
+        "not-single-cell",
+    );
+    refused(
+        &module(&[
+            "    Range(\"A1:B2\").Select",
+            "    ActiveCell.Value = 1",
+            "    Selection.Copy",
+            "    Range(\"Z1\").Select",
+        ]),
+        SAC,
+        "not-single-cell",
+    );
+}
+
+/// `not-single-cell` comes right after `unstable-range`: a select that fails
+/// both names `unstable-range`, and one that is not a single cell names
+/// `not-single-cell` over a document module or a sheet's activation.
+#[test]
+fn not_single_cell_comes_after_unstable_range_and_before_document_module_and_sheet_activation() {
+    for (select, between) in [
+        ("    Range(\"B\" & r).Select", "    r = r + 1"),
+        ("    ws.UsedRange.Select", "    n = 1"),
+        ("    ActiveSheet.Range(\"A1:B2\").Select", "    n = 1"),
+    ] {
+        for (rule, on) in [(STS, "    Selection.Copy"), (SAC, "    ActiveCell.Copy")] {
+            refused(
+                &module(&[select, on, between, "    Range(\"Z1\").Select"]),
+                rule,
+                "unstable-range",
+            );
+        }
+    }
+    let source = module(&[
+        "    Range(\"A1:B2\").Select",
+        "    Selection.Copy",
+        "    Sheets(\"Data\").Select",
+        "    Range(\"Z1\").Select",
+    ]);
+    refused(&source, STS, "not-single-cell");
+    let back = language::rewrite(
+        &source,
+        ModuleKind::Document,
+        Some(Host::Excel),
+        &[STS],
+        &ProjectFacts::default(),
+    );
+    assert_eq!(back.source, source);
+    assert_eq!(back.outcomes[0].refusal, Some(Refusal::NotSingleCell));
 }

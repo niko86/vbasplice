@@ -31,12 +31,16 @@ const ACTIVATE_HANDLER: &str = "Option Explicit\n\nPrivate Sub Worksheet_Activat
 
 /// Each case: its name, its sheets, `Sheet1`'s source where it gives one,
 /// and `Module1` as written. The first body line of each is line 4.
+///
+/// Each selects a single cell, since a select of several cells is refused
+/// (ADR-0008): `with-selection` selected `A1:B2` and `rows-insert` row 2
+/// before #112, and each now selects one cell for the same statements.
 const WRITTEN: [(&str, &[&str], Option<&str>, &str); 6] = [
     (
         "with-selection",
         &["Data"],
         None,
-        "Option Explicit\n\nSub Macro()\n    Range(\"A1:B2\").Select\n    With Selection\n        \
+        "Option Explicit\n\nSub Macro()\n    Range(\"B2\").Select\n    With Selection\n        \
          .Value = 7\n        .NumberFormat = \"0.00\"\n    End With\n    Range(\"D4\").Select\nEnd \
          Sub\n",
     ),
@@ -62,7 +66,7 @@ const WRITTEN: [(&str, &[&str], Option<&str>, &str); 6] = [
         &["Data"],
         None,
         "Option Explicit\n\nSub Macro()\n    Range(\"A1\").Value = \"a\"\n    Range(\"A2\").Value \
-         = \"b\"\n    Rows(\"2:2\").Select\n    Selection.Insert Shift:=xlDown\n    \
+         = \"b\"\n    Range(\"A2\").Select\n    Selection.Insert Shift:=xlDown\n    \
          Selection.Cells(1, 1).Value = \"new\"\n    Range(\"A1\").Select\nEnd Sub\n",
     ),
     (
@@ -170,3 +174,4 @@ fn each_written_macro_has_its_findings_rewritten_or_refused_as_the_proof_expects
         assert!(back.source.contains("\nSub Macro()\n"), "{name}");
     }
 }
+

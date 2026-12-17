@@ -13,7 +13,7 @@ use vbasplice::language::{self, Host, ModuleKind, ProjectFacts, Refusal, Rule};
 /// The refusal ids and their sentences, transcribed and not derived, as the
 /// rule ids are pinned: an id is frozen once released, so a rename fails
 /// here.
-const REFUSALS: [(&str, Refusal, &str); 10] = [
+const REFUSALS: [(&str, Refusal, &str); 11] = [
     (
         "kept-last",
         Refusal::KeptLast,
@@ -60,6 +60,13 @@ const REFUSALS: [(&str, Refusal, &str); 10] = [
         "What is selected is not seen to be a range that means the same cells wherever \
          it is written: it reads the active state or a variable assigned before the \
          next selection, or it may be no range at all.",
+    ),
+    (
+        "not-single-cell",
+        Refusal::NotSingleCell,
+        "What is selected is not seen to be a single cell, and Excel widens a selection \
+         of several cells over any merged area it partly covers, so no range written in \
+         its place is sure to be the cells selected.",
     ),
     (
         "unsupported-sheet",

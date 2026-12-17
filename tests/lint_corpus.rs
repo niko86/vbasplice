@@ -958,7 +958,7 @@ fn a_module_is_rewritten_once_for_each_distinct_set_of_its_projects_facts() {
     // In D, the first is refused for Ruff's handler, and the second is kept.
     assert_eq!(
         survey.rewrites(STS),
-        Some((2, 1, [2, 0, 0, 0, 1, 0, 0, 0, 0, 0]))
+        Some((2, 1, [2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]))
     );
     // Every rule with a rewrite has its table, and no other rule has one.
     let with: Vec<Rule> = survey.rewrites.iter().map(|count| count.rule).collect();
@@ -997,7 +997,7 @@ fn a_project_with_a_source_that_does_not_decode_is_counted_and_not_rewritten() {
     // second kept as the last.
     assert_eq!(
         survey.rewrites(STS),
-        Some((1, 0, [1, 0, 0, 0, 1, 0, 0, 0, 0, 0]))
+        Some((1, 0, [1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]))
     );
     // Lint reads Stint where it decodes, as it always did.
     assert_eq!(survey.rule(STS), Some((2, 1)));
@@ -1070,6 +1070,7 @@ sheet's activation
     event-handler                     1
     active-state-read                 0
     unstable-range                    0
+    not-single-cell                   0
     unsupported-sheet                 0
     document-module                   0
     sheet-activation                  0
@@ -1083,6 +1084,7 @@ sheet's activation
     event-handler                     0
     active-state-read                 0
     unstable-range                    0
+    not-single-cell                   0
     unsupported-sheet                 0
     document-module                   0
     sheet-activation                  0
@@ -1096,6 +1098,7 @@ sheet's activation
     event-handler                     0
     active-state-read                 0
     unstable-range                    0
+    not-single-cell                   0
     unsupported-sheet                 0
     document-module                   0
     sheet-activation                  0

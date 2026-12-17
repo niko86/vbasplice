@@ -4,9 +4,11 @@
 //!
 //! It is `select-then-selection`'s rewrite, with one edit more: in the
 //! stretch, a statement that begins with `ActiveCell` comes to begin with
-//! what was selected, where that is a single cell. So the tests here are of
-//! that edit and of where it refuses; the conditions the two rules share are
-//! `tests/language_rewrite.rs`'s, and each is tried here once.
+//! the top-left cell of the merged area of the cell selected. So the tests
+//! here are of that edit and of where it refuses; the conditions the two
+//! rules share are `tests/language_rewrite.rs`'s, and each is tried here
+//! once. A select that is not a single cell, under either rule, is
+//! `tests/language_rewrite_merged_area.rs`'s.
 //!
 //! Every expected source is written out whole, by hand. Every source given
 //! is also cut into tokens, which must concatenate back to it, and the
@@ -189,68 +191,6 @@ fn with_activecell_becomes_with_the_top_left_cell_of_the_cells_merged_area() {
     assert_eq!(
         rewrite(&source),
         (expected, vec![("select-then-activecell", 3, 4, None)])
-    );
-}
-
-/// Only a single cell is certainly the active cell: after a select of
-/// several, it is whichever Excel makes active, and a defined name may cover
-/// many cells.
-#[test]
-fn a_select_that_is_not_seen_to_be_a_single_cell_refuses_as_unstable_range() {
-    for range in [
-        "Range(\"A1:B2\")",
-        "Range(\"A1:A1\")",
-        "Range(\"Total\")",
-        "Range(\"A1,B2\")",
-        "Range(\"Data!B2\")",
-        "Range(\"A1\", \"A1\")",
-        "Range(address)",
-        "Range(\"B\" & r)",
-        "Rows(2)",
-        "Columns(\"B:B\")",
-        "Cells",
-        "Cells(2)",
-        "Range(\"B2\").Resize(1, 1)",
-        "Range(\"B2\").EntireRow",
-        "Range(\"A1:B2\").Offset(1, 0)",
-    ] {
-        refused_as(
-            &module(&[
-                &format!("    {range}.Select"),
-                "    ActiveCell.Value = 1",
-                "    Range(\"Z1\").Select",
-            ]),
-            SAC,
-            "unstable-range",
-        );
-    }
-}
-
-/// `select-then-selection`'s stretch is the same, so a statement on
-/// `ActiveCell` in it after a select of several cells refuses it the same
-/// way, where it used to refuse as reading active state.
-#[test]
-fn a_statement_on_activecell_after_a_select_of_several_cells_refuses_either_rule_as_unstable_range()
-{
-    refused_as(
-        &module(&[
-            "    Range(\"A1:B2\").Select",
-            "    Selection.Copy",
-            "    ActiveCell.Value = 1",
-            "    Range(\"Z1\").Select",
-        ]),
-        STS,
-        "unstable-range",
-    );
-    refused_as(
-        &module(&[
-            "    Range(\"A1:B2\").Select",
-            "    ActiveCell.Value = 1",
-            "    Selection.Copy",
-            "    Range(\"Z1\").Select",
-        ]),
-        SAC,
-        "unstable-range",
     );
 }
 
