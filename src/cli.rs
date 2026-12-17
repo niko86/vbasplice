@@ -210,13 +210,17 @@ pub enum Command {
     /// exits 0.
     ///
     /// select-then-selection and select-then-activecell share one rewrite: a
-    /// range selected only to be named by the statements after it, through
-    /// Selection or, for a single cell, through ActiveCell, is named by them
-    /// instead, and its select is deleted, where a later range selection in
-    /// the same procedure replaces it with control running straight between
-    /// them (ADR-0006). activate-then-unqualified's rewrite puts the sheet
-    /// activated before each bare reference after it, and deletes the
-    /// activation. Every module of the project is read, for the
+    /// single cell X selected only to be named by the statements after it is
+    /// named by them instead, and its select is deleted, where a later range
+    /// selection in the same procedure replaces it with control running
+    /// straight between them (ADR-0006). A statement that begins with
+    /// Selection, or With Selection, comes to begin with X.MergeArea, and
+    /// one that begins with ActiveCell, or With ActiveCell, with
+    /// X.MergeArea.Cells(1, 1), so that it writes where it did when the cell
+    /// is merged (ADR-0008). A select that is not seen to be a single cell is
+    /// refused as not-single-cell. activate-then-unqualified's rewrite puts
+    /// the sheet activated before each bare reference after it, and deletes
+    /// the activation. Every module of the project is read, for the
     /// procedures it declares and the selection and sheet-activation events
     /// it handles, and if one module's source does not decode from the
     /// project's code page, nothing is answered. The host is settled as for

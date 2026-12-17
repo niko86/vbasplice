@@ -35,6 +35,9 @@ pub enum Refusal {
     ActiveStateRead,
     /// What is selected is not seen to be a range that stays the same cells.
     UnstableRange,
+    /// What is selected is not seen to be a single cell, so Excel may widen
+    /// the selection over a merged area (ADR-0008).
+    NotSingleCell,
     /// The sheet is not one the rewrite can name wherever it is written.
     UnsupportedSheet,
     /// The source is a document module's, where a bare reference may name
@@ -47,7 +50,7 @@ pub enum Refusal {
 
 impl Refusal {
     /// Every refusal, in the order a rewrite tries its conditions.
-    pub const ALL: [Refusal; 10] = [
+    pub const ALL: [Refusal; 11] = [
         Refusal::KeptLast,
         Refusal::ControlFlow,
         Refusal::Call,
@@ -55,6 +58,7 @@ impl Refusal {
         Refusal::EventHandler,
         Refusal::ActiveStateRead,
         Refusal::UnstableRange,
+        Refusal::NotSingleCell,
         Refusal::UnsupportedSheet,
         Refusal::DocumentModule,
         Refusal::SheetActivation,
@@ -70,6 +74,7 @@ impl Refusal {
             Refusal::EventHandler => "event-handler",
             Refusal::ActiveStateRead => "active-state-read",
             Refusal::UnstableRange => "unstable-range",
+            Refusal::NotSingleCell => "not-single-cell",
             Refusal::UnsupportedSheet => "unsupported-sheet",
             Refusal::DocumentModule => "document-module",
             Refusal::SheetActivation => "sheet-activation",
@@ -113,6 +118,11 @@ impl Refusal {
                 "What is selected is not seen to be a range that means the same cells \
                  wherever it is written: it reads the active state or a variable assigned \
                  before the next selection, or it may be no range at all."
+            }
+            Refusal::NotSingleCell => {
+                "What is selected is not seen to be a single cell, and Excel widens a \
+                 selection of several cells over any merged area it partly covers, so no \
+                 range written in its place is sure to be the cells selected."
             }
             Refusal::UnsupportedSheet => {
                 "The sheet is not given by Sheets(...) or Worksheets(...) with one literal \
@@ -545,7 +555,8 @@ fn meet(one: &Edit<'_>, other: &Edit<'_>) -> bool {
 }
 
 /// One edit: a byte range of the source, and the text that takes its place,
-/// which is a slice of the same source or nothing.
+/// which is a slice of the same source, a fixed text such as `.MergeArea`,
+/// or nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Edit<'a> {
     span: Range<usize>,
@@ -666,6 +677,17 @@ impl<'a> Text<'_, 'a> {
         let start = self.offset(word);
         Edit {
             span: start..start + word.text.len(),
+            text,
+        }
+    }
+
+    /// The edit that puts `text` just after `word`. Made with an edit that
+    /// replaces `word`, it comes after that one, since it starts where that
+    /// one ends.
+    pub(super) fn append(&self, word: &Token<'a>, text: &'a str) -> Edit<'a> {
+        let end = self.offset(word) + word.text.len();
+        Edit {
+            span: end..end,
             text,
         }
     }

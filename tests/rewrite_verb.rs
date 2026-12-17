@@ -26,7 +26,7 @@ const SOURCE: &str = "Attribute VB_Name = \"Module1\"\r\nOption Explicit\r\nSub 
 
 /// `SOURCE` with its first finding rewritten.
 const REWRITTEN: &str = "Attribute VB_Name = \"Module1\"\r\nOption Explicit\r\nSub A()\r\n    \
-                         Range(\"A1\").Value = 1\r\n    n = 2 ' Tidy\r\n    \
+                         Range(\"A1\").MergeArea.Value = 1\r\n    n = 2 ' Tidy\r\n    \
                          Range(\"B1\").Select\r\n    Selection.Copy\r\nEnd Sub\r\n";
 
 /// A project of `Module1` and the modules `others`.
@@ -361,7 +361,7 @@ fn both_rules_together_rewrite_each_its_own_findings_in_lints_order() {
         body["source"],
         "Attribute VB_Name = \"Module1\"\r\nSub B()\r\n    \
          Sheets(\"Data\").Range(\"A1\").Value = 1\r\n    Sheets(\"Other\").Select\r\n    \
-         Range(\"B1\").Value = 2\r\n    Range(\"C1\").Select\r\nEnd Sub\r\n"
+         Range(\"B1\").MergeArea.Value = 2\r\n    Range(\"C1\").Select\r\nEnd Sub\r\n"
     );
     assert_eq!(
         body["findings"],
@@ -410,7 +410,8 @@ fn every_finding_in_a_document_module_refuses_as_document_module() {
 /// no event.
 const HOPS_REWRITTEN: &str = "Attribute VB_Name = \"Module1\"\r\nSub B()\r\n    \
                               Sheets(\"Data\").Range(\"A1\").Value = 1\r\n    \
-                              Sheets(\"Other\").Select\r\n    Range(\"B1\").Value = 2\r\n    \
+                              Sheets(\"Other\").Select\r\n    \
+                              Range(\"B1\").MergeArea.Value = 2\r\n    \
                               Range(\"C1\").Select\r\nEnd Sub\r\n";
 
 /// The findings of `hops`, with `activation`'s refusal for the first and
@@ -488,7 +489,7 @@ fn a_handler_of_an_object_a_class_module_declares_with_events_refuses_the_rule_i
         body["source"],
         "Attribute VB_Name = \"Module1\"\r\nSub B()\r\n    Sheets(\"Data\").Activate\r\n    \
          Range(\"A1\").Value = 1\r\n    Sheets(\"Other\").Select\r\n    \
-         Range(\"B1\").Value = 2\r\n    Range(\"C1\").Select\r\nEnd Sub\r\n"
+         Range(\"B1\").MergeArea.Value = 2\r\n    Range(\"C1\").Select\r\nEnd Sub\r\n"
     );
     assert_eq!(body["findings"], hops_outcomes(Some("event-handler"), None));
 
@@ -518,8 +519,8 @@ fn select_then_activecell_is_rewritten_alone_and_together_with_the_other_two_rul
     let alone = rewritten(&[Rule::SelectThenActivecell]);
     assert_eq!(
         alone["source"],
-        "Attribute VB_Name = \"Module2\"\r\nSub B()\r\n    Range(\"B2\").Value = 1\r\n    \
-         Range(\"C3\").Select\r\n    Selection.Value = 2\r\n    Range(\"D4\").Select\r\nEnd \
+        "Attribute VB_Name = \"Module2\"\r\nSub B()\r\n    \
+         Range(\"B2\").MergeArea.Cells(1, 1).Value = 1\r\n    Range(\"C3\").Select\r\n    Selection.Value = 2\r\n    Range(\"D4\").Select\r\nEnd \
          Sub\r\n"
     );
     assert_eq!(
@@ -540,8 +541,9 @@ fn select_then_activecell_is_rewritten_alone_and_together_with_the_other_two_rul
     ]);
     assert_eq!(
         all["source"],
-        "Attribute VB_Name = \"Module2\"\r\nSub B()\r\n    Range(\"B2\").Value = 1\r\n    \
-         Range(\"C3\").Value = 2\r\n    Range(\"D4\").Select\r\nEnd Sub\r\n"
+        "Attribute VB_Name = \"Module2\"\r\nSub B()\r\n    \
+         Range(\"B2\").MergeArea.Cells(1, 1).Value = 1\r\n    \
+         Range(\"C3\").MergeArea.Value = 2\r\n    Range(\"D4\").Select\r\nEnd Sub\r\n"
     );
     let rules: Vec<&str> = all["findings"]
         .as_array()
@@ -558,4 +560,45 @@ fn select_then_activecell_is_rewritten_alone_and_together_with_the_other_two_rul
             .all(|finding| finding["refusal"].is_null()),
         "{all}"
     );
+}
+
+/// `Module2`: several cells selected on line 3, written through `Selection`
+/// on line 4 and through `ActiveCell` on line 5, and replaced on line 6.
+const SEVERAL_CELLS: &str = "Attribute VB_Name = \"Module2\"\r\nSub B()\r\n    \
+                             Range(\"A1:B5\").Select\r\n    Selection.Value = 1\r\n    \
+                             ActiveCell.Value = 2\r\n    Range(\"D4\").Select\r\nEnd Sub\r\n";
+
+#[test]
+fn a_select_of_several_cells_refuses_as_not_single_cell_and_its_source_comes_back_as_it_was() {
+    let module2 = Module::procedural("Module2").source(SEVERAL_CELLS);
+    let bytes = Package::new(project(vec![module2]).build()).build();
+
+    for rules in [
+        &[STS][..],
+        &[
+            STS,
+            Rule::ActivateThenUnqualified,
+            Rule::SelectThenActivecell,
+        ],
+    ] {
+        let body = json(&render(
+            answer::rewrite(open(&bytes).unwrap(), "Module2", None, rules),
+            JSON,
+        ));
+        assert_eq!(body["source"], SEVERAL_CELLS, "{rules:?}");
+        assert_eq!(
+            body["findings"],
+            serde_json::json!([outcome(STS, 3, 4, Some("not-single-cell"))]),
+            "{rules:?}"
+        );
+        for mode in [TSV, TABLE] {
+            let rendered = render(
+                answer::rewrite(open(&bytes).unwrap(), "Module2", None, rules),
+                mode,
+            );
+            assert_eq!(rendered.stdout, SEVERAL_CELLS.as_bytes(), "{rules:?}");
+            assert_eq!(rendered.stderr, "");
+            assert_eq!(rendered.exit, 0);
+        }
+    }
 }

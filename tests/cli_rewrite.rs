@@ -41,7 +41,7 @@ fn rewrite_prints_the_rewritten_source_and_exits_0_with_a_finding_refused() {
     assert_eq!(exit_code(&out), 0, "{}", stderr(&out));
     assert_eq!(
         stdout(&out),
-        "Attribute VB_Name = \"Module1\"\r\nSub A()\r\n    Range(\"A1\").Copy\r\n    \
+        "Attribute VB_Name = \"Module1\"\r\nSub A()\r\n    Range(\"A1\").MergeArea.Copy\r\n    \
          Range(\"B1\").Select\r\n    Selection.Paste\r\nEnd Sub\r\n"
     );
     assert_eq!(stderr(&out), "");
@@ -158,7 +158,7 @@ fn rewrite_takes_activate_then_unqualified_alone_and_with_select_then_selection(
         answer["source"],
         "Attribute VB_Name = \"Module1\"\r\nSub A()\r\n    \
          Sheets(\"Data\").Range(\"A1\").Value = 1\r\n    Sheets(\"Other\").Activate\r\n    \
-         Range(\"B1\").Value = 2\r\n    Range(\"C1\").Select\r\nEnd Sub\r\n"
+         Range(\"B1\").MergeArea.Value = 2\r\n    Range(\"C1\").Select\r\nEnd Sub\r\n"
     );
     let refusals: Vec<&serde_json::Value> = answer["findings"]
         .as_array()
@@ -205,8 +205,8 @@ fn rewrite_takes_select_then_activecell_alone_and_with_the_other_two_rules() {
     assert_eq!(exit_code(&alone), 0, "{}", stderr(&alone));
     assert_eq!(
         stdout(&alone),
-        "Attribute VB_Name = \"Module1\"\r\nSub A()\r\n    Range(\"B2\").FormulaR1C1 = \
-         \"=1\"\r\n    Cells(3, 3).Select\r\n    Selection.Value = 2\r\n    \
+        "Attribute VB_Name = \"Module1\"\r\nSub A()\r\n    \
+         Range(\"B2\").MergeArea.Cells(1, 1).FormulaR1C1 = \"=1\"\r\n    Cells(3, 3).Select\r\n    Selection.Value = 2\r\n    \
          Range(\"D4\").Select\r\nEnd Sub\r\n"
     );
 
@@ -224,7 +224,8 @@ fn rewrite_takes_select_then_activecell_alone_and_with_the_other_two_rules() {
     assert_eq!(exit_code(&all), 0, "{}", stderr(&all));
     assert_eq!(
         stdout(&all),
-        "Attribute VB_Name = \"Module1\"\r\nSub A()\r\n    Range(\"B2\").FormulaR1C1 = \
-         \"=1\"\r\n    Cells(3, 3).Value = 2\r\n    Range(\"D4\").Select\r\nEnd Sub\r\n"
+        "Attribute VB_Name = \"Module1\"\r\nSub A()\r\n    \
+         Range(\"B2\").MergeArea.Cells(1, 1).FormulaR1C1 = \"=1\"\r\n    \
+         Cells(3, 3).MergeArea.Value = 2\r\n    Range(\"D4\").Select\r\nEnd Sub\r\n"
     );
 }

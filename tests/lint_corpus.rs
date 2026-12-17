@@ -958,7 +958,7 @@ fn a_module_is_rewritten_once_for_each_distinct_set_of_its_projects_facts() {
     // In D, the first is refused for Ruff's handler, and the second is kept.
     assert_eq!(
         survey.rewrites(STS),
-        Some((2, 1, [2, 0, 0, 0, 1, 0, 0, 0, 0, 0]))
+        Some((2, 1, [2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]))
     );
     // Every rule with a rewrite has its table, and no other rule has one.
     let with: Vec<Rule> = survey.rewrites.iter().map(|count| count.rule).collect();
@@ -997,17 +997,17 @@ fn a_project_with_a_source_that_does_not_decode_is_counted_and_not_rewritten() {
     // second kept as the last.
     assert_eq!(
         survey.rewrites(STS),
-        Some((1, 0, [1, 0, 0, 0, 1, 0, 0, 0, 0, 0]))
+        Some((1, 0, [1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]))
     );
     // Lint reads Stint where it decodes, as it always did.
     assert_eq!(survey.rule(STS), Some((2, 1)));
     assert_eq!(verdict(&survey), Ok(()));
 }
 
-/// A tokenizer that loses everything from a `").Value`, which only the
+/// A tokenizer that loses everything from a `").MergeArea`, which only the
 /// rewrite of [`stint`] writes.
 fn lossy_rewritten(source: &str) -> Vec<&str> {
-    match source.find("\").Value") {
+    match source.find("\").MergeArea") {
         Some(at) => vec![&source[..at]],
         None => vec![source],
     }
@@ -1031,7 +1031,7 @@ fn a_rewritten_source_that_is_not_its_tokens_is_found_by_ordinals_once_and_fails
             package: 1,
             module: 2,
             agree: 68,
-            bytes: 140
+            bytes: 150
         }]
     );
     assert_eq!(
@@ -1070,6 +1070,7 @@ sheet's activation
     event-handler                     1
     active-state-read                 0
     unstable-range                    0
+    not-single-cell                   0
     unsupported-sheet                 0
     document-module                   0
     sheet-activation                  0
@@ -1083,6 +1084,7 @@ sheet's activation
     event-handler                     0
     active-state-read                 0
     unstable-range                    0
+    not-single-cell                   0
     unsupported-sheet                 0
     document-module                   0
     sheet-activation                  0
@@ -1096,11 +1098,12 @@ sheet's activation
     event-handler                     0
     active-state-read                 0
     unstable-range                    0
+    not-single-cell                   0
     unsupported-sheet                 0
     document-module                   0
     sheet-activation                  0
 1 rewritten sources' tokens do not concatenate back to them
-  package 1, module 1: the tokens agree for the first 68 of 140 bytes
+  package 1, module 1: the tokens agree for the first 68 of 150 bytes
 ";
     assert!(report.ends_with(table), "the report ends:\n{report}");
     let root = directory.0.to_string_lossy().into_owned();

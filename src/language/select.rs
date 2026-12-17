@@ -1,17 +1,19 @@
 //! The rewrite of `select-then-selection` and of `select-then-activecell`,
 //! which is one rewrite: the select deleted, and each statement on
 //! `Selection` or `ActiveCell` up to the next range selection made to name
-//! the range itself (ADR-0006).
+//! the cell selected itself (ADR-0006).
 //!
-//! A finding's select is `X.Select`. The stretch is the statements after it
-//! up to the next range selection of its procedure, that one included: the
-//! statement that replaces it. In the stretch, a statement that begins with
-//! `Selection` begins with `X` instead, and `With Selection` becomes
-//! `With X`. So does one that begins with `ActiveCell`, and `With
-//! ActiveCell`, where `X` is a single cell ([`single_cell`]): only then is
-//! the active cell certainly `X` (#108). `X` is copied as the source has it.
-//! Either rule's finding is rewritten the same way, so a stretch that holds
-//! statements on both is rewritten whole, or not at all.
+//! A finding's select is `X.Select`, where `X` is a single cell
+//! ([`single_cell`]). The stretch is the statements after it up to the next
+//! range selection of its procedure, that one included: the statement that
+//! replaces it. After a select of a cell, `Selection` is the cell's merged
+//! area and `ActiveCell` that area's top-left cell, and a cell that is not
+//! merged is its own merged area (ADR-0008). So in the stretch a statement
+//! that begins with `Selection` begins with `X.MergeArea` instead, and one
+//! that begins with `ActiveCell` with `X.MergeArea.Cells(1, 1)`; `With
+//! Selection` and `With ActiveCell` become `With` the same. `X` is copied as
+//! the source has it. Either rule's finding is rewritten the same way, so a
+//! stretch that holds statements on both is rewritten whole, or not at all.
 //!
 //! Each condition is tried in the order of [`Refusal::ALL`], and the first
 //! that fails is the finding's refusal. Every one is read from the tokens
@@ -81,6 +83,11 @@ pub(super) fn rewrite<'a>(
     if !stable(range, stretch) {
         return Err(Refusal::UnstableRange);
     }
+    // Excel widens a selection of several cells over any merged area it
+    // partly covers, and no expression names what it widens to (ADR-0008).
+    if !single_cell(range) {
+        return Err(Refusal::NotSingleCell);
+    }
     if document {
         return Err(Refusal::DocumentModule);
     }
@@ -93,11 +100,21 @@ pub(super) fn rewrite<'a>(
     let named = text.of(range);
     let mut edits = vec![text.delete(select)];
     for statement in stretch {
-        // An `ActiveCell` here is one `stable` saw `X` to be a single cell
-        // for.
-        let on = leading(statement.words())
-            .filter(|name| is(name, "Selection") || is(name, "ActiveCell"));
-        edits.extend(on.map(|name| text.replace(name, named)));
+        let Some(name) = leading(statement.words()) else {
+            continue;
+        };
+        // After a select of the cell `X`, `Selection` is `X`'s merged area
+        // and `ActiveCell` that area's top-left cell (ADR-0008).
+        let Some(through) = [
+            ("Selection", ".MergeArea"),
+            ("ActiveCell", ".MergeArea.Cells(1, 1)"),
+        ]
+        .into_iter()
+        .find_map(|(active, through)| is(name, active).then_some(through)) else {
+            continue;
+        };
+        edits.push(text.replace(name, named));
+        edits.push(text.append(name, through));
     }
     Ok(edits)
 }
@@ -112,14 +129,9 @@ fn leading<'t, 'a>(words: &'t [Token<'a>]) -> Option<&'t Token<'a>> {
     }
 }
 
-/// Whether `statement` is on `ActiveCell`: it begins with the name, or with
-/// `With` and the name.
-fn on_activecell(statement: &Statement<'_>) -> bool {
-    leading(statement.words()).is_some_and(|name| is(name, "ActiveCell"))
-}
-
 /// Whether `words`, what comes before a `.Select`, is seen to be a single
-/// cell, so that selecting it makes it the active cell. It is one of:
+/// cell, so that selecting it selects the cell's merged area and makes that
+/// area's top-left cell the active cell. It is one of:
 ///
 /// - `Range("…")` with one string whose text is one A1 address: an optional
 ///   `$`, one to three letters, an optional `$`, and digits. So
@@ -309,8 +321,8 @@ pub(super) fn resume_next_in_force(statements: &[Statement<'_>], from: usize) ->
 /// tried last.
 ///
 /// A statement on `ActiveCell` is let through here whatever `X` is: where
-/// `X` is no single cell, [`stable`] refuses it as `unstable-range`, since
-/// the active cell is then not seen to be `X` (#108).
+/// `X` is no single cell, the finding refuses as `not-single-cell`, since
+/// the active cell is then not seen to be in `X`'s merged area (#112).
 fn reads_active_state(statement: &Statement<'_>) -> bool {
     let words = statement.words();
     let with = words.first().is_some_and(|first| is(first, "With"));
@@ -346,8 +358,7 @@ pub(super) const EXCELS: [&str; 12] = [
 
 /// Whether `range`, what the select selects, means the same cells at every
 /// statement of `stretch` where it is written: it is seen to be a range
-/// ([`seen_range`]), and a single cell ([`single_cell`]) where a statement
-/// of the stretch is on `ActiveCell`; it names no `ActiveCell`, `Selection`,
+/// ([`seen_range`]); it names no `ActiveCell`, `Selection`,
 /// `ActiveSheet` or `ActiveWindow`; where it begins with a `.`, the member of
 /// a `With` block's object, no `With` opens or closes in the stretch; and no
 /// statement of the stretch assigns to a variable it names.
@@ -362,7 +373,6 @@ pub(super) const EXCELS: [&str; 12] = [
 fn stable(range: &[Token<'_>], stretch: &[Statement<'_>]) -> bool {
     let active = ["ActiveCell", "Selection", "ActiveSheet", "ActiveWindow"];
     if !seen_range(range)
-        || (stretch.iter().any(on_activecell) && !single_cell(range))
         || range
             .iter()
             .any(|word| active.iter().any(|name| is(word, name)))

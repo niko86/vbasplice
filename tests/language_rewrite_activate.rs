@@ -506,7 +506,7 @@ fn each_rule_is_refused_only_by_a_handler_of_the_event_its_rewrite_could_stop() 
         (
             handles(false, false),
             "Option Explicit\r\nSub A()\r\n    Sheets(\"Data\").Range(\"A1\").Value = 1\r\n    \
-             Sheets(\"Other\").Select\r\n    Range(\"B1\").Value = 2\r\n    \
+             Sheets(\"Other\").Select\r\n    Range(\"B1\").MergeArea.Value = 2\r\n    \
              Range(\"C1\").Select\r\nEnd Sub\r\n",
             [None, None],
         ),
@@ -521,7 +521,7 @@ fn each_rule_is_refused_only_by_a_handler_of_the_event_its_rewrite_could_stop() 
             handles(false, true),
             "Option Explicit\r\nSub A()\r\n    Sheets(\"Data\").Activate\r\n    \
              Range(\"A1\").Value = 1\r\n    Sheets(\"Other\").Select\r\n    \
-             Range(\"B1\").Value = 2\r\n    Range(\"C1\").Select\r\nEnd Sub\r\n",
+             Range(\"B1\").MergeArea.Value = 2\r\n    Range(\"C1\").Select\r\nEnd Sub\r\n",
             [Some("event-handler"), None],
         ),
         (
@@ -743,7 +743,7 @@ fn both_rules_asked_for_rewrite_their_own_findings_in_one_source_and_their_edits
     let expected = module(&[
         "    Sheets(\"Data\").Range(\"A1\").Value = 1",
         "    Sheets(\"Other\").Activate",
-        "    Range(\"B1\").Value = 2",
+        "    Range(\"B1\").MergeArea.Value = 2",
         "    Range(\"C1\").Select",
         "    Selection.Copy",
         "    Sheets(\"Data\").Cells(1, 1).Value = 3",
