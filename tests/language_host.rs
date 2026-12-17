@@ -13,9 +13,10 @@ const PASTE: &str = "copy-paste-special";
 
 /// The ids of the rules about Excel, in the order of the rules: what is not
 /// run where the host is not Excel and every rule is wanted.
-const ABOUT_EXCEL: [&str; 8] = [
+const ABOUT_EXCEL: [&str; 9] = [
     "select-then-selection",
     "activate-then-unqualified",
+    "select-then-activecell",
     ACTIVECELL,
     PASTE,
     "select-in-loop",

@@ -130,7 +130,7 @@ pub(super) fn select_then_selection_at<'s>(
     procedures: &'s [Range<usize>],
 ) -> impl Iterator<Item = usize> + 's {
     pairs(statements, procedures).filter(|&at| {
-        ends_in_select(statements[at].words()) && on_selection(statements[at + 1].words())
+        ends_in_select(statements[at].words()) && on(statements[at + 1].words(), "Selection")
     })
 }
 
@@ -139,14 +139,54 @@ pub(super) fn ends_in_select(words: &[Token<'_>]) -> bool {
     matches!(words, [.., dot, verb] if special(dot, ".") && is(verb, "Select"))
 }
 
-/// Whether the statement begins `Selection` and is more than the name, or
-/// begins `With Selection`.
-fn on_selection(words: &[Token<'_>]) -> bool {
+/// Whether the statement begins with the name `object`, `Selection` or
+/// `ActiveCell`, and is more than the name, or begins `With` and the name.
+fn on(words: &[Token<'_>], object: &str) -> bool {
     match words {
-        [with, name, ..] if is(with, "With") => is(name, "Selection"),
-        [name, _, ..] => is(name, "Selection"),
+        [with, name, ..] if is(with, "With") => is(name, object),
+        [name, _, ..] => is(name, object),
         _ => false,
     }
+}
+
+/// `select-then-activecell`: a statement that ends in `.Select` and is no
+/// sheet's, followed by a statement on `ActiveCell`: a cell is selected only
+/// so that the next statement can name it as the active cell.
+///
+/// The first ends in `.Select` as for `select-then-selection`, and is not a
+/// sheet's selection as [`hops_sheet`] sees one: after a sheet's select the
+/// active cell is wherever that sheet last had it. The second is on
+/// `ActiveCell` where it begins with the name and goes on past it, or begins
+/// `With ActiveCell`, as one on `Selection` is. One that only reads
+/// `ActiveCell` further in (`x = ActiveCell.Value`) is not on it, and the
+/// name alone is no statement on it. Whether what is selected is one cell
+/// is the rewrite's to see: `activecell-use` still reports the second
+/// statement, whatever is selected.
+pub(super) fn select_then_activecell(
+    statements: &[Statement<'_>],
+    procedures: &[Range<usize>],
+) -> Vec<Finding> {
+    select_then_activecell_at(statements, procedures)
+        .map(|at| {
+            finding(
+                Rule::SelectThenActivecell,
+                &statements[at],
+                &statements[at + 1],
+            )
+        })
+        .collect()
+}
+
+/// Where each finding of `select-then-activecell` begins: the index of its
+/// statement that ends in `.Select`, for the rewrite to start from.
+pub(super) fn select_then_activecell_at<'s>(
+    statements: &'s [Statement<'_>],
+    procedures: &'s [Range<usize>],
+) -> impl Iterator<Item = usize> + 's {
+    pairs(statements, procedures).filter(|&at| {
+        let first = statements[at].words();
+        ends_in_select(first) && !hops_sheet(first) && on(statements[at + 1].words(), "ActiveCell")
+    })
 }
 
 /// `activate-then-unqualified`: a statement that selects or activates a

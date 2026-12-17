@@ -464,6 +464,14 @@ pub fn rewrite(
             found.push((finding(Rule::SelectThenSelection, &statements, at), done));
         }
     }
+    // The same rewrite as `select-then-selection`'s: only where its stretch
+    // begins differs, after a statement on `ActiveCell` (#108).
+    if wanted(Rule::SelectThenActivecell) {
+        for at in then::select_then_activecell_at(&statements, &procedures) {
+            let done = select::rewrite(&text, &statements, procedure(at), at, project, document);
+            found.push((finding(Rule::SelectThenActivecell, &statements, at), done));
+        }
+    }
     if wanted(Rule::ActivateThenUnqualified) {
         for at in then::activate_then_unqualified_at(&statements, &procedures) {
             let done = activate::rewrite(&text, &statements, procedure(at), at, project, document);
@@ -550,6 +558,8 @@ pub(super) struct Edit<'a> {
 /// statements, and two findings share a statement only where one's select is
 /// the other's replacing select; the first then edits that statement only
 /// where it begins with `Selection`, and the second refuses such a select.
+/// One that begins with `ActiveCell` and selects is a cursor walk, which the
+/// first refuses.
 /// Findings whose edits would meet are refused before this ([`meet`]). So an
 /// overlap is a fault here, and is never written out. Edits that start at
 /// one place are made in the order given: a finding's two insertions there,

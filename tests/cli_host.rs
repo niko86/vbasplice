@@ -40,6 +40,7 @@ fn lint_of_a_vba_project_on_its_own_names_the_rules_not_run_and_exits_0() {
         serde_json::json!([
             "select-then-selection",
             "activate-then-unqualified",
+            "select-then-activecell",
             "activecell-use",
             "copy-paste-special",
             "select-in-loop",
@@ -98,6 +99,7 @@ fn the_host_said_for_a_package_of_another_host_is_a_usage_error() {
         serde_json::json!([
             "select-then-selection",
             "activate-then-unqualified",
+            "select-then-activecell",
             "activecell-use",
             "copy-paste-special",
             "select-in-loop",
