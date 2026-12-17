@@ -1,12 +1,17 @@
-//! The rewrite of `select-then-selection`: the select deleted, and each
-//! statement on `Selection` up to the next range selection made to name the
-//! range itself (ADR-0006).
+//! The rewrite of `select-then-selection` and of `select-then-activecell`,
+//! which is one rewrite: the select deleted, and each statement on
+//! `Selection` or `ActiveCell` up to the next range selection made to name
+//! the range itself (ADR-0006).
 //!
 //! A finding's select is `X.Select`. The stretch is the statements after it
 //! up to the next range selection of its procedure, that one included: the
 //! statement that replaces it. In the stretch, a statement that begins with
 //! `Selection` begins with `X` instead, and `With Selection` becomes
-//! `With X`. `X` is copied as the source has it.
+//! `With X`. So does one that begins with `ActiveCell`, and `With
+//! ActiveCell`, where `X` is a single cell ([`single_cell`]): only then is
+//! the active cell certainly `X` (#108). `X` is copied as the source has it.
+//! Either rule's finding is rewritten the same way, so a stretch that holds
+//! statements on both is rewritten whole, or not at all.
 //!
 //! Each condition is tried in the order of [`Refusal::ALL`], and the first
 //! that fails is the finding's refusal. Every one is read from the tokens
@@ -88,14 +93,102 @@ pub(super) fn rewrite<'a>(
     let named = text.of(range);
     let mut edits = vec![text.delete(select)];
     for statement in stretch {
-        let selection = match statement.words() {
-            [with, name, ..] if is(with, "With") && is(name, "Selection") => Some(name),
-            [name, ..] if is(name, "Selection") => Some(name),
-            _ => None,
-        };
-        edits.extend(selection.map(|name| text.replace(name, named)));
+        // An `ActiveCell` here is one `stable` saw `X` to be a single cell
+        // for.
+        let on = leading(statement.words())
+            .filter(|name| is(name, "Selection") || is(name, "ActiveCell"));
+        edits.extend(on.map(|name| text.replace(name, named)));
     }
     Ok(edits)
+}
+
+/// The name a statement is on: its first word, or its second after a `With`
+/// there.
+fn leading<'t, 'a>(words: &'t [Token<'a>]) -> Option<&'t Token<'a>> {
+    match words {
+        [with, name, ..] if is(with, "With") => Some(name),
+        [name, ..] => Some(name),
+        [] => None,
+    }
+}
+
+/// Whether `statement` is on `ActiveCell`: it begins with the name, or with
+/// `With` and the name.
+fn on_activecell(statement: &Statement<'_>) -> bool {
+    leading(statement.words()).is_some_and(|name| is(name, "ActiveCell"))
+}
+
+/// Whether `words`, what comes before a `.Select`, is seen to be a single
+/// cell, so that selecting it makes it the active cell. It is one of:
+///
+/// - `Range("…")` with one string whose text is one A1 address: an optional
+///   `$`, one to three letters, an optional `$`, and digits. So
+///   `Range("$B$2")` is one, and `Range("A1:A1")`, a defined name and an
+///   address on another sheet are not;
+/// - `Cells(a, b)` with two arguments;
+/// - either, followed by `.Offset(…)`, as often as it is.
+///
+/// Whatever qualifies the `Range` or the `Cells` may come before it, as
+/// [`seen_range`] allows it: a sheet's `Range`, or a range's `Cells`, whose
+/// two arguments name one cell of it. Nothing else is seen to be one.
+fn single_cell(words: &[Token<'_>]) -> bool {
+    let Some(open) = words
+        .last()
+        .filter(|last| special(last, ")"))
+        .and_then(|_| opener(words))
+    else {
+        return false;
+    };
+    let Some(name) = open.checked_sub(1) else {
+        return false;
+    };
+    let before = &words[..name];
+    if before.last().is_some_and(|last| !special(last, ".")) {
+        return false;
+    }
+    let arguments = &words[open + 1..words.len() - 1];
+    if is(&words[name], "Offset") {
+        return !before.is_empty() && single_cell(&before[..before.len() - 1]);
+    }
+    if is(&words[name], "Range") {
+        return matches!(arguments, [address] if address.kind == Kind::String
+            && a1(address.text));
+    }
+    is(&words[name], "Cells") && two_arguments(arguments)
+}
+
+/// Whether `string`, a string token with its quotes, is one A1 address: an
+/// optional `$`, one to three letters, an optional `$`, and digits.
+fn a1(string: &str) -> bool {
+    let Some(address) = string
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+    else {
+        return false;
+    };
+    let address = address.strip_prefix('$').unwrap_or(address);
+    let letters = address.bytes().take_while(u8::is_ascii_alphabetic).count();
+    let rest = &address[letters..];
+    let digits = rest.strip_prefix('$').unwrap_or(rest);
+    (1..=3).contains(&letters) && !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Whether `arguments`, what stands between an argument list's parentheses,
+/// is two arguments, neither of them left out: one `,` outside any inner
+/// parentheses, with something on each side of it.
+fn two_arguments(arguments: &[Token<'_>]) -> bool {
+    let mut depth = 0usize;
+    let mut commas = Vec::new();
+    for (at, word) in arguments.iter().enumerate() {
+        if special(word, "(") {
+            depth += 1;
+        } else if special(word, ")") {
+            depth = depth.saturating_sub(1);
+        } else if depth == 0 && special(word, ",") {
+            commas.push(at);
+        }
+    }
+    matches!(commas[..], [comma] if comma > 0 && comma + 1 < arguments.len())
 }
 
 /// Whether the statement selects a range: it ends in `.Select`, it is no
@@ -206,26 +299,29 @@ pub(super) fn resume_next_in_force(statements: &[Statement<'_>], from: usize) ->
 
 /// Whether `statement` reads state that the select set and the rewrite
 /// does not carry: `Selection` anywhere but at its start or after a `With`
-/// there; `ActiveCell`, `ActiveSheet` or `ActiveWindow` anywhere, since a
-/// paste onto the active sheet lands at the selection and a select scrolls
-/// the window; a `[…]` or `Evaluate`, which may read either; `SendKeys`; and
-/// a `.Goto` or an `.Activate` of anything but a sheet as `hops_sheet` sees
-/// one, which move the selection or the active cell themselves. A sheet's
-/// activation is `sheet-activation`'s, tried last.
+/// there; `ActiveCell` the same, and in a cursor walk, a statement on it
+/// that selects, which moves the active cell itself; `ActiveSheet` or
+/// `ActiveWindow` anywhere, since a paste onto the active sheet lands at the
+/// selection and a select scrolls the window; a `[…]` or `Evaluate`, which
+/// may read either; `SendKeys`; and a `.Goto` or an `.Activate` of anything
+/// but a sheet as `hops_sheet` sees one, which move the selection or the
+/// active cell themselves. A sheet's activation is `sheet-activation`'s,
+/// tried last.
+///
+/// A statement on `ActiveCell` is let through here whatever `X` is: where
+/// `X` is no single cell, [`stable`] refuses it as `unstable-range`, since
+/// the active cell is then not seen to be `X` (#108).
 fn reads_active_state(statement: &Statement<'_>) -> bool {
     let words = statement.words();
     let with = words.first().is_some_and(|first| is(first, "With"));
+    let lead = usize::from(with);
+    let walk = ends_in_select(words);
     words.iter().enumerate().any(|(at, word)| {
-        (is(word, "Selection") && at != usize::from(with))
-            || [
-                "ActiveCell",
-                "ActiveSheet",
-                "ActiveWindow",
-                "Evaluate",
-                "SendKeys",
-            ]
-            .iter()
-            .any(|name| is(word, name))
+        (is(word, "Selection") && at != lead)
+            || (is(word, "ActiveCell") && (at != lead || walk))
+            || ["ActiveSheet", "ActiveWindow", "Evaluate", "SendKeys"]
+                .iter()
+                .any(|name| is(word, name))
             || word.kind == Kind::ForeignName
     }) || statement.holds_member("Goto")
         || (statement.holds_member("Activate") && !hops_sheet(words))
@@ -250,10 +346,11 @@ pub(super) const EXCELS: [&str; 12] = [
 
 /// Whether `range`, what the select selects, means the same cells at every
 /// statement of `stretch` where it is written: it is seen to be a range
-/// ([`seen_range`]); it names no `ActiveCell`, `Selection`, `ActiveSheet` or
-/// `ActiveWindow`; where it begins with a `.`, the member of a `With` block's
-/// object, no `With` opens or closes in the stretch; and no statement of the
-/// stretch assigns to a variable it names.
+/// ([`seen_range`]), and a single cell ([`single_cell`]) where a statement
+/// of the stretch is on `ActiveCell`; it names no `ActiveCell`, `Selection`,
+/// `ActiveSheet` or `ActiveWindow`; where it begins with a `.`, the member of
+/// a `With` block's object, no `With` opens or closes in the stretch; and no
+/// statement of the stretch assigns to a variable it names.
 ///
 /// A variable it names is a name in it that is no member, after no `.`, no
 /// named argument's, before no `:=`, and none of Excel's in [`EXCELS`]. A
@@ -265,6 +362,7 @@ pub(super) const EXCELS: [&str; 12] = [
 fn stable(range: &[Token<'_>], stretch: &[Statement<'_>]) -> bool {
     let active = ["ActiveCell", "Selection", "ActiveSheet", "ActiveWindow"];
     if !seen_range(range)
+        || (stretch.iter().any(on_activecell) && !single_cell(range))
         || range
             .iter()
             .any(|word| active.iter().any(|name| is(word, name)))

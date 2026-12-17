@@ -1086,6 +1086,19 @@ sheet's activation
     unsupported-sheet                 0
     document-module                   0
     sheet-activation                  0
+  select-then-activecell, found in 0 distinct pairs of a module and its project's facts
+    outcome                    findings
+    rewritten                         0
+    kept-last                         0
+    control-flow                      0
+    call                              0
+    resume-next-in-force              0
+    event-handler                     0
+    active-state-read                 0
+    unstable-range                    0
+    unsupported-sheet                 0
+    document-module                   0
+    sheet-activation                  0
 1 rewritten sources' tokens do not concatenate back to them
   package 1, module 1: the tokens agree for the first 68 of 140 bytes
 ";

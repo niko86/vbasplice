@@ -1,4 +1,4 @@
-//! The two rules that match one statement followed by another, at the
+//! The rules that match one statement followed by another, at the
 //! language layer's entry point: a source as a string in, findings out, by
 //! rule id and lines.
 //!
@@ -9,6 +9,8 @@ use vbasplice::language::{self, Host, Rule};
 
 const SELECT: &str = "select-then-selection";
 const ACTIVATE: &str = "activate-then-unqualified";
+const ON_ACTIVECELL: &str = "select-then-activecell";
+const ACTIVECELL_USE: &str = "activecell-use";
 
 /// The findings of every rule in `source`, in Excel, as rule id, first line
 /// and last line, once its tokens are seen to concatenate back to it.
@@ -423,12 +425,91 @@ fn a_statement_that_only_reads_selection_or_names_it_within_is_not_one_on_it() {
     }
 }
 
-/// `activecell-use` already reports the second statement, and the rule names
-/// `Selection` only.
+/// `select-then-selection` names `Selection` only: the pair is
+/// `select-then-activecell`'s, and `activecell-use` still reports the second
+/// statement.
 #[test]
 fn a_select_then_a_statement_on_activecell_is_not_select_then_selection() {
     let source = module(&["    Range(\"A1\").Select", "    ActiveCell.Value = 1"]);
-    assert_eq!(in_excel(&source), [("activecell-use", 4, 4)]);
+    assert_eq!(
+        in_excel(&source),
+        [(ON_ACTIVECELL, 3, 4), (ACTIVECELL_USE, 4, 4)]
+    );
+}
+
+#[test]
+fn a_statement_that_ends_in_select_then_one_on_activecell_is_one_finding_over_both() {
+    for first in [
+        "    Range(\"B2\").Select",
+        "    Cells(i, 1).Select",
+        "    Range(\"A1:B2\").Select",
+        "    ActiveSheet.Range(\"A1\").Select",
+        "    Range(\"B2\").Offset(1, 0).Select",
+        "    target.Select",
+        "    If ok Then target.Select",
+    ] {
+        for second in [
+            "    ActiveCell.FormulaR1C1 = \"=R[-1]C*2\"",
+            "    ActiveCell.Value = 1",
+            "    activecell = 1",
+            "    ActiveCell.Font.Bold = True",
+            "    ActiveCell.Offset(1, 0).Select",
+            "    With ActiveCell",
+            "    With ActiveCell.Font",
+        ] {
+            assert_eq!(
+                in_excel(&module(&[first, second])),
+                [(ON_ACTIVECELL, 3, 4), (ACTIVECELL_USE, 4, 4)],
+                "{first} / {second}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_sheets_select_then_a_statement_on_activecell_is_no_pair() {
+    for first in [
+        "    Sheets(\"Data\").Select",
+        "    Worksheets(1).Select",
+        "    ActiveSheet.Select",
+    ] {
+        let source = module(&[first, "    ActiveCell.Value = 1"]);
+        assert_eq!(in_excel(&source), [(ACTIVECELL_USE, 4, 4)], "{first}");
+    }
+}
+
+#[test]
+fn a_statement_that_only_reads_activecell_or_is_the_name_alone_is_not_one_on_it() {
+    for second in [
+        "    x = ActiveCell.Value",
+        "    Set here = ActiveCell",
+        "    Application.ActiveCell.Value = 1",
+        "    Cells(ActiveCell.Row, 1) = 2",
+        "    ActiveCell",
+    ] {
+        let source = module(&["    Range(\"B2\").Select", second]);
+        assert_eq!(in_excel(&source), [(ACTIVECELL_USE, 4, 4)], "{second}");
+    }
+}
+
+#[test]
+fn a_select_and_a_statement_on_activecell_apart_are_no_pair() {
+    for between in ["Again:", "#If Win64 Then", "    Next", "    Loop"] {
+        let source = module(&[
+            "    Range(\"B2\").Select",
+            between,
+            "    ActiveCell.Value = 1",
+        ]);
+        assert!(
+            !in_excel(&source)
+                .iter()
+                .any(|(rule, ..)| *rule == ON_ACTIVECELL),
+            "{between}"
+        );
+    }
+    let source = "Option Explicit\r\nSub A()\r\n    Range(\"B2\").Select\r\nEnd Sub\r\n\
+                  Sub B()\r\n    ActiveCell.Value = 1\r\nEnd Sub\r\n";
+    assert_eq!(in_excel(source), [(ACTIVECELL_USE, 6, 6)]);
 }
 
 #[test]
@@ -503,4 +584,28 @@ fn a_select_inside_a_loop_then_a_statement_on_selection_is_a_finding_of_both_rul
         in_excel(&source),
         [("select-in-loop", 4, 4), (SELECT, 4, 5)]
     );
+}
+
+#[test]
+fn select_then_activecell_is_about_excel_and_is_run_alone_where_it_alone_is_wanted() {
+    let source = module(&[
+        "    Range(\"A1\").Select",
+        "    Selection.Copy",
+        "    Range(\"B2\").Select",
+        "    ActiveCell.Value = 1",
+    ]);
+    let wanted = [Rule::named(ON_ACTIVECELL).unwrap()];
+    assert_eq!(wanted[0].host(), Some(Host::Excel));
+    for host in [None, Some(Host::Word), Some(Host::PowerPoint)] {
+        let found = language::findings(&source, host, &wanted);
+        assert_eq!(found.findings, [], "{host:?}");
+        assert_eq!(found.not_run, wanted, "{host:?}");
+    }
+    let found = language::findings(&source, Some(Host::Excel), &wanted);
+    let lines: Vec<(usize, usize)> = found
+        .findings
+        .iter()
+        .map(|finding| (finding.first_line, finding.last_line))
+        .collect();
+    assert_eq!(lines, [(5, 6)]);
 }

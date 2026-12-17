@@ -176,12 +176,19 @@ fn every_refusal_has_its_frozen_id_and_sentence_and_no_other_refusal_exists() {
 }
 
 #[test]
-fn only_select_then_selection_and_activate_then_unqualified_have_a_rewrite() {
+fn only_the_two_select_rules_and_activate_then_unqualified_have_a_rewrite() {
     let with: Vec<Rule> = Rule::ALL
         .into_iter()
         .filter(|rule| rule.has_rewrite())
         .collect();
-    assert_eq!(with, [STS, Rule::ActivateThenUnqualified]);
+    assert_eq!(
+        with,
+        [
+            STS,
+            Rule::ActivateThenUnqualified,
+            Rule::SelectThenActivecell
+        ]
+    );
 }
 
 #[test]
@@ -691,7 +698,7 @@ fn a_stretch_that_reads_active_state_refuses() {
     for between in [
         "    n = Selection.Count",
         "    Set found = Application.Selection",
-        "    ActiveCell.Value = 1",
+        "    n = ActiveCell.Value",
         "    ActiveSheet.Paste",
         "    ActiveWindow.SmallScroll Down:=3",
         "    Application.Goto Range(\"C1\")",
@@ -718,6 +725,26 @@ fn a_stretch_that_reads_active_state_refuses() {
         ]),
         "active-state-read",
     );
+}
+
+/// After a select of a single cell, the active cell is that cell, so a
+/// statement that begins with `ActiveCell` reads nothing the rewrite leaves
+/// elsewhere: it is turned as one on `Selection` is (#108). Before #108 it
+/// refused as `active-state-read`.
+#[test]
+fn a_statement_on_activecell_after_a_select_of_a_single_cell_names_the_cell() {
+    let source = module(&[
+        "    Range(\"A1\").Select",
+        "    Selection.Copy",
+        "    ActiveCell.Value = 1",
+        "    Range(\"B1\").Select",
+    ]);
+    let expected = module(&[
+        "    Range(\"A1\").Copy",
+        "    Range(\"A1\").Value = 1",
+        "    Range(\"B1\").Select",
+    ]);
+    assert_eq!(rewrite(&source), (expected, vec![(3, 4, None)]));
 }
 
 #[test]

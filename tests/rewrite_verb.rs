@@ -495,3 +495,67 @@ fn a_handler_of_an_object_a_class_module_declares_with_events_refuses_the_rule_i
     let body = hops_beside(class("SheetSelectionChange"));
     assert_eq!(body["findings"], hops_outcomes(None, Some("event-handler")));
 }
+
+/// `Module2`: a cell selected on line 3 to be written through `ActiveCell`
+/// on line 4, then a cell selected on line 5 to be written through
+/// `Selection` on line 6, then one selected on line 7 and kept.
+const ACTIVECELL_SOURCE: &str = "Attribute VB_Name = \"Module2\"\r\nSub B()\r\n    \
+                                 Range(\"B2\").Select\r\n    ActiveCell.Value = 1\r\n    \
+                                 Range(\"C3\").Select\r\n    Selection.Value = 2\r\n    \
+                                 Range(\"D4\").Select\r\nEnd Sub\r\n";
+
+#[test]
+fn select_then_activecell_is_rewritten_alone_and_together_with_the_other_two_rules() {
+    let module2 = Module::procedural("Module2").source(ACTIVECELL_SOURCE);
+    let bytes = Package::new(project(vec![module2]).build()).build();
+    let rewritten = |rules: &[Rule]| {
+        json(&render(
+            answer::rewrite(open(&bytes).unwrap(), "Module2", None, rules),
+            JSON,
+        ))
+    };
+
+    let alone = rewritten(&[Rule::SelectThenActivecell]);
+    assert_eq!(
+        alone["source"],
+        "Attribute VB_Name = \"Module2\"\r\nSub B()\r\n    Range(\"B2\").Value = 1\r\n    \
+         Range(\"C3\").Select\r\n    Selection.Value = 2\r\n    Range(\"D4\").Select\r\nEnd \
+         Sub\r\n"
+    );
+    assert_eq!(
+        alone["findings"],
+        serde_json::json!([{
+            "rule": "select-then-activecell",
+            "first_line": 3,
+            "last_line": 4,
+            "rewritten": true,
+            "refusal": null,
+        }])
+    );
+
+    let all = rewritten(&[
+        STS,
+        Rule::ActivateThenUnqualified,
+        Rule::SelectThenActivecell,
+    ]);
+    assert_eq!(
+        all["source"],
+        "Attribute VB_Name = \"Module2\"\r\nSub B()\r\n    Range(\"B2\").Value = 1\r\n    \
+         Range(\"C3\").Value = 2\r\n    Range(\"D4\").Select\r\nEnd Sub\r\n"
+    );
+    let rules: Vec<&str> = all["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|finding| finding["rule"].as_str().unwrap())
+        .collect();
+    assert_eq!(rules, ["select-then-activecell", "select-then-selection"]);
+    assert!(
+        all["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|finding| finding["refusal"].is_null()),
+        "{all}"
+    );
+}

@@ -77,6 +77,9 @@ pub enum Rule {
     /// A statement that selects or activates a sheet, and the next one where
     /// it uses a bare `Range(…)` or `Cells(…)`.
     ActivateThenUnqualified,
+    /// A statement that ends in `.Select`, and is no sheet's, and the next
+    /// one on Excel's `ActiveCell`.
+    SelectThenActivecell,
     /// A statement that uses Excel's `ActiveCell`.
     ActivecellUse,
     /// A statement that calls Excel's `.PasteSpecial`.
@@ -93,12 +96,13 @@ pub enum Rule {
 
 impl Rule {
     /// Every rule, in the order they are listed.
-    pub const ALL: [Rule; 11] = [
+    pub const ALL: [Rule; 12] = [
         Rule::OptionExplicitMissing,
         Rule::ResumeNextUnrestored,
         Rule::IntegerDeclared,
         Rule::SelectThenSelection,
         Rule::ActivateThenUnqualified,
+        Rule::SelectThenActivecell,
         Rule::ActivecellUse,
         Rule::CopyPasteSpecial,
         Rule::SelectInLoop,
@@ -115,6 +119,7 @@ impl Rule {
             Rule::IntegerDeclared => "integer-declared",
             Rule::SelectThenSelection => "select-then-selection",
             Rule::ActivateThenUnqualified => "activate-then-unqualified",
+            Rule::SelectThenActivecell => "select-then-activecell",
             Rule::ActivecellUse => "activecell-use",
             Rule::CopyPasteSpecial => "copy-paste-special",
             Rule::SelectInLoop => "select-in-loop",
@@ -148,6 +153,10 @@ impl Rule {
                 "A sheet is selected or activated and the next statement uses a bare Range or \
                  Cells, which is read on whichever sheet is active; qualified by its sheet, \
                  it needs none activated."
+            }
+            Rule::SelectThenActivecell => {
+                "A statement that ends in .Select is followed by one on ActiveCell, so a cell \
+                 is selected only to be named; the second can address the cell itself."
             }
             Rule::ActivecellUse => {
                 "The statement uses ActiveCell, so what it does depends on where the cursor \
@@ -195,6 +204,10 @@ impl Rule {
                 "A statement that selects or activates a sheet, followed by one that uses a \
                  bare Range or Cells."
             }
+            Rule::SelectThenActivecell => {
+                "A statement that ends in .Select, and is no sheet's, followed by a statement \
+                 on ActiveCell."
+            }
             Rule::ActivecellUse => "A statement that uses ActiveCell.",
             Rule::CopyPasteSpecial => "A statement that calls .PasteSpecial.",
             Rule::SelectInLoop => "A statement inside a loop that calls .Select or .Activate.",
@@ -223,6 +236,7 @@ impl Rule {
             }
             Rule::SelectThenSelection
             | Rule::ActivateThenUnqualified
+            | Rule::SelectThenActivecell
             | Rule::ActivecellUse
             | Rule::CopyPasteSpecial
             | Rule::SelectInLoop
@@ -242,7 +256,7 @@ impl Rule {
     pub fn has_rewrite(self) -> bool {
         matches!(
             self,
-            Rule::SelectThenSelection | Rule::ActivateThenUnqualified
+            Rule::SelectThenSelection | Rule::ActivateThenUnqualified | Rule::SelectThenActivecell
         )
     }
 
@@ -298,6 +312,7 @@ pub fn findings(source: &str, host: Option<Host>, rules: &[Rule]) -> Found {
     findings.extend(rules::integer_declared(&statements));
     findings.extend(then::select_then_selection(&statements, &procedures));
     findings.extend(then::activate_then_unqualified(&statements, &procedures));
+    findings.extend(then::select_then_activecell(&statements, &procedures));
     findings.extend(rules::activecell_use(&statements));
     findings.extend(rules::copy_paste_special(&statements));
     let places = blocks::read(&statements, &procedures);

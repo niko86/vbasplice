@@ -175,3 +175,56 @@ fn rewrite_takes_activate_then_unqualified_alone_and_with_select_then_selection(
         ]
     );
 }
+
+/// One module: a cell selected on line 3 to be written through `ActiveCell`
+/// on line 4, then a cell selected on line 5 to be written through
+/// `Selection` on line 6, then one selected on line 7 and kept.
+const CELLS: &str = "Attribute VB_Name = \"Module1\"\r\nSub A()\r\n    Range(\"B2\").Select\r\n    \
+                     ActiveCell.FormulaR1C1 = \"=1\"\r\n    Cells(3, 3).Select\r\n    \
+                     Selection.Value = 2\r\n    Range(\"D4\").Select\r\nEnd Sub\r\n";
+
+#[test]
+fn rewrite_takes_select_then_activecell_alone_and_with_the_other_two_rules() {
+    let path = file(
+        "rewrite-activecell.xlsm",
+        &Package::new(
+            Project::new()
+                .module(Module::procedural("Module1").source(CELLS))
+                .build(),
+        )
+        .build(),
+    );
+
+    let alone = run(&[
+        "rewrite",
+        &path,
+        "Module1",
+        "--rule",
+        "select-then-activecell",
+    ]);
+    assert_eq!(exit_code(&alone), 0, "{}", stderr(&alone));
+    assert_eq!(
+        stdout(&alone),
+        "Attribute VB_Name = \"Module1\"\r\nSub A()\r\n    Range(\"B2\").FormulaR1C1 = \
+         \"=1\"\r\n    Cells(3, 3).Select\r\n    Selection.Value = 2\r\n    \
+         Range(\"D4\").Select\r\nEnd Sub\r\n"
+    );
+
+    let all = run(&[
+        "rewrite",
+        &path,
+        "Module1",
+        "--rule",
+        "select-then-selection",
+        "--rule",
+        "activate-then-unqualified",
+        "--rule",
+        "select-then-activecell",
+    ]);
+    assert_eq!(exit_code(&all), 0, "{}", stderr(&all));
+    assert_eq!(
+        stdout(&all),
+        "Attribute VB_Name = \"Module1\"\r\nSub A()\r\n    Range(\"B2\").FormulaR1C1 = \
+         \"=1\"\r\n    Cells(3, 3).Value = 2\r\n    Range(\"D4\").Select\r\nEnd Sub\r\n"
+    );
+}
