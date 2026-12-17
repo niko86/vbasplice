@@ -110,8 +110,8 @@ fn the_recorders_select_and_activecell_pairs_down_a_column_are_rewritten_but_for
         "    ActiveCell.FormulaR1C1 = \"=R[-1]C*2\"",
     ]);
     let expected = module(&[
-        "    Range(\"B2\").FormulaR1C1 = \"=R[-1]C*2\"",
-        "    Range(\"B3\").FormulaR1C1 = \"=R[-1]C*2\"",
+        "    Range(\"B2\").MergeArea.Cells(1, 1).FormulaR1C1 = \"=R[-1]C*2\"",
+        "    Range(\"B3\").MergeArea.Cells(1, 1).FormulaR1C1 = \"=R[-1]C*2\"",
         "    Range(\"B4\").Select",
         "    ActiveCell.FormulaR1C1 = \"=R[-1]C*2\"",
     ]);
@@ -151,7 +151,10 @@ fn every_single_cell_the_rewrite_takes_is_rewritten() {
             "    ActiveCell.Value = 1",
             "    Range(\"Z1\").Select",
         ]);
-        let expected = module(&[&format!("    {cell}.Value = 1"), "    Range(\"Z1\").Select"]);
+        let expected = module(&[
+            &format!("    {cell}.MergeArea.Cells(1, 1).Value = 1"),
+            "    Range(\"Z1\").Select",
+        ]);
         assert_eq!(
             rewrite(&source),
             (expected, vec![("select-then-activecell", 3, 4, None)]),
@@ -161,7 +164,7 @@ fn every_single_cell_the_rewrite_takes_is_rewritten() {
 }
 
 #[test]
-fn with_activecell_becomes_with_the_cell() {
+fn with_activecell_becomes_with_the_top_left_cell_of_the_cells_merged_area() {
     let source = module(&[
         "    Range(\"B2\").Select",
         "    With ActiveCell",
@@ -174,11 +177,11 @@ fn with_activecell_becomes_with_the_cell() {
         "    Range(\"C1\").Select",
     ]);
     let expected = module(&[
-        "    With Range(\"B2\")",
+        "    With Range(\"B2\").MergeArea.Cells(1, 1)",
         "        .Value = 1",
         "        .Font.Bold = True",
         "    End With",
-        "    With Range(\"B2\").Interior",
+        "    With Range(\"B2\").MergeArea.Cells(1, 1).Interior",
         "        .ColorIndex = 6",
         "    End With",
         "    Range(\"C1\").Select",
@@ -260,8 +263,8 @@ fn a_stretch_mixing_selection_and_activecell_is_rewritten_whole_under_either_rul
         "    Range(\"C3\").Select",
     ]);
     let expected = module(&[
-        "    Range(\"B2\").Font.Bold = True",
-        "    Range(\"B2\").Value = 1",
+        "    Range(\"B2\").MergeArea.Font.Bold = True",
+        "    Range(\"B2\").MergeArea.Cells(1, 1).Value = 1",
         "    Range(\"C3\").Select",
     ]);
     assert_eq!(
@@ -276,8 +279,8 @@ fn a_stretch_mixing_selection_and_activecell_is_rewritten_whole_under_either_rul
         "    Range(\"C3\").Select",
     ]);
     let expected = module(&[
-        "    Range(\"B2\").Value = 1",
-        "    Range(\"B2\").Font.Bold = True",
+        "    Range(\"B2\").MergeArea.Cells(1, 1).Value = 1",
+        "    Range(\"B2\").MergeArea.Font.Bold = True",
         "    Range(\"C3\").Select",
     ]);
     assert_eq!(
@@ -297,8 +300,8 @@ fn both_select_rules_wanted_together_each_rewrite_their_own_findings() {
         "    ActiveCell.Value = 3",
     ]);
     let expected = module(&[
-        "    Range(\"B2\").Value = 1",
-        "    Range(\"C3\").Value = 2",
+        "    Range(\"B2\").MergeArea.Cells(1, 1).Value = 1",
+        "    Range(\"C3\").MergeArea.Value = 2",
         "    Cells(4, 4).Select",
         "    ActiveCell.Value = 3",
     ]);

@@ -545,7 +545,8 @@ fn meet(one: &Edit<'_>, other: &Edit<'_>) -> bool {
 }
 
 /// One edit: a byte range of the source, and the text that takes its place,
-/// which is a slice of the same source or nothing.
+/// which is a slice of the same source, a fixed text such as `.MergeArea`,
+/// or nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Edit<'a> {
     span: Range<usize>,
@@ -666,6 +667,17 @@ impl<'a> Text<'_, 'a> {
         let start = self.offset(word);
         Edit {
             span: start..start + word.text.len(),
+            text,
+        }
+    }
+
+    /// The edit that puts `text` just after `word`. Made with an edit that
+    /// replaces `word`, it comes after that one, since it starts where that
+    /// one ends.
+    pub(super) fn append(&self, word: &Token<'a>, text: &'a str) -> Edit<'a> {
+        let end = self.offset(word) + word.text.len();
+        Edit {
+            span: end..end,
             text,
         }
     }

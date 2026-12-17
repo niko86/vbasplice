@@ -138,7 +138,9 @@ fn the_mixed_case_is_rewritten_whole() {
     assert_eq!(
         rewritten(sheets, written).source,
         "Option Explicit\n\nSub Macro()\n    Range(\"A1\").Value = 4\n    \
-         Range(\"A2\").Formula = \"=A1+1\"\n    Range(\"A2\").Offset(0, 1).Value = 5\n    \
-         Range(\"A2\").Offset(0, 2).Formula = \"=B2*2\"\n    Range(\"E5\").Select\nEnd Sub\n"
+         Range(\"A2\").MergeArea.Cells(1, 1).Formula = \"=A1+1\"\n    \
+         Range(\"A2\").MergeArea.Offset(0, 1).Value = 5\n    \
+         Range(\"A2\").MergeArea.Cells(1, 1).Offset(0, 2).Formula = \"=B2*2\"\n    \
+         Range(\"E5\").Select\nEnd Sub\n"
     );
 }

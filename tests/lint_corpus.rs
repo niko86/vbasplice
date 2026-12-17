@@ -1004,10 +1004,10 @@ fn a_project_with_a_source_that_does_not_decode_is_counted_and_not_rewritten() {
     assert_eq!(verdict(&survey), Ok(()));
 }
 
-/// A tokenizer that loses everything from a `").Value`, which only the
+/// A tokenizer that loses everything from a `").MergeArea`, which only the
 /// rewrite of [`stint`] writes.
 fn lossy_rewritten(source: &str) -> Vec<&str> {
-    match source.find("\").Value") {
+    match source.find("\").MergeArea") {
         Some(at) => vec![&source[..at]],
         None => vec![source],
     }
@@ -1031,7 +1031,7 @@ fn a_rewritten_source_that_is_not_its_tokens_is_found_by_ordinals_once_and_fails
             package: 1,
             module: 2,
             agree: 68,
-            bytes: 140
+            bytes: 150
         }]
     );
     assert_eq!(
@@ -1100,7 +1100,7 @@ sheet's activation
     document-module                   0
     sheet-activation                  0
 1 rewritten sources' tokens do not concatenate back to them
-  package 1, module 1: the tokens agree for the first 68 of 140 bytes
+  package 1, module 1: the tokens agree for the first 68 of 150 bytes
 ";
     assert!(report.ends_with(table), "the report ends:\n{report}");
     let root = directory.0.to_string_lossy().into_owned();

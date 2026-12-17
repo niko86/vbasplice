@@ -200,17 +200,17 @@ fn a_select_replaced_by_a_later_one_is_deleted_and_each_statement_on_selection_n
         "    Range(\"B1\").Select",
     ]);
     let expected = module(&[
-        "    Range(\"A1\").Value = 1",
-        "    Range(\"A1\").Font.Bold = True",
+        "    Range(\"A1\").MergeArea.Value = 1",
+        "    Range(\"A1\").MergeArea.Font.Bold = True",
         "    Range(\"B1\").Select",
     ]);
     assert_eq!(rewrite(&source), (expected, vec![(3, 4, None)]));
 }
 
 #[test]
-fn with_selection_becomes_with_the_range() {
+fn with_selection_becomes_with_the_cells_merged_area() {
     let source = module(&[
-        "    Range(\"A1:B2\").Select",
+        "    Range(\"B2\").Select",
         "    With Selection",
         "        .Font.Bold = True",
         "        .Interior.ColorIndex = 6",
@@ -221,11 +221,11 @@ fn with_selection_becomes_with_the_range() {
         "    Range(\"C1\").Select",
     ]);
     let expected = module(&[
-        "    With Range(\"A1:B2\")",
+        "    With Range(\"B2\").MergeArea",
         "        .Font.Bold = True",
         "        .Interior.ColorIndex = 6",
         "    End With",
-        "    With Range(\"A1:B2\").Borders",
+        "    With Range(\"B2\").MergeArea.Borders",
         "        .Weight = 2",
         "    End With",
         "    Range(\"C1\").Select",
@@ -244,8 +244,8 @@ fn a_chain_of_selects_is_rewritten_but_for_the_last_which_is_kept() {
         "    Selection.Insert Shift:=xlDown",
     ]);
     let expected = module(&[
-        "    Range(\"C1\").FormulaR1C1 = \"=SUM(R[-2]C:R[-1]C)\"",
-        "    Cells(2, 3).Value = 2",
+        "    Range(\"C1\").MergeArea.FormulaR1C1 = \"=SUM(R[-2]C:R[-1]C)\"",
+        "    Cells(2, 3).MergeArea.Value = 2",
         "    Rows(\"4:4\").Select",
         "    Selection.Insert Shift:=xlDown",
     ]);
@@ -266,25 +266,21 @@ fn the_replacing_select_is_rewritten_too_where_it_begins_with_selection() {
         "    Selection.Offset(1, 0).Select",
     ]);
     let expected = module(&[
-        "    Range(\"A1\").Value = 1",
-        "    Range(\"A1\").Offset(1, 0).Select",
+        "    Range(\"A1\").MergeArea.Value = 1",
+        "    Range(\"A1\").MergeArea.Offset(1, 0).Select",
     ]);
     assert_eq!(rewrite(&source), (expected, vec![(3, 4, None)]));
 }
 
+/// Only a single cell is taken (ADR-0008): a range of several cells is
+/// `tests/language_rewrite_merged_area.rs`'s, where it refuses.
 #[test]
 fn every_range_the_rewrite_takes_is_rewritten() {
     for range in [
         "Range(\"A1\")",
         "Sheets(\"Data\").Range(\"A1\")",
         "ws.Cells(1, 1)",
-        "Cells",
-        "Rows(3)",
-        "Columns(\"B:B\")",
         "Range(\"A1\").Offset(1, 0)",
-        "Range(\"A1\").Resize(2, 2)",
-        "Range(\"A1\").EntireRow",
-        "Range(\"A1\").EntireColumn",
     ] {
         let source = module(&[
             &format!("    {range}.Select"),
@@ -292,7 +288,7 @@ fn every_range_the_rewrite_takes_is_rewritten() {
             "    Range(\"Z1\").Select",
         ]);
         let expected = module(&[
-            &format!("    {range}.ClearContents"),
+            &format!("    {range}.MergeArea.ClearContents"),
             "    Range(\"Z1\").Select",
         ]);
         assert_eq!(rewrite(&source), (expected, vec![(3, 4, None)]), "{range}");
@@ -308,7 +304,7 @@ fn a_select_with_a_comment_after_it_leaves_the_comment_at_its_indentation() {
     ]);
     let expected = module(&[
         "        ' go to A1",
-        "    Range(\"A1\").Value = 1",
+        "    Range(\"A1\").MergeArea.Value = 1",
         "    Range(\"B1\").Select",
     ]);
     assert_eq!(rewrite(&source), (expected, vec![(3, 4, None)]));
@@ -322,9 +318,9 @@ fn a_select_joined_by_a_colon_goes_with_one_separator() {
         "    Selection.Value = n: Range(\"C1\").Select ' last",
     ]);
     let expected = module(&[
-        "    Range(\"A1\").Value = 1",
+        "    Range(\"A1\").MergeArea.Value = 1",
         "    n = 1",
-        "    Range(\"B1\").Value = n: Range(\"C1\").Select ' last",
+        "    Range(\"B1\").MergeArea.Value = n: Range(\"C1\").Select ' last",
     ]);
     assert_eq!(
         rewrite(&source),
@@ -339,7 +335,10 @@ fn a_line_left_holding_only_whitespace_goes_whole() {
         "\tSelection.Value = 1",
         "\tRange(\"B1\").Select",
     ]);
-    let expected = module(&["\tRange(\"A1\").Value = 1", "\tRange(\"B1\").Select"]);
+    let expected = module(&[
+        "\tRange(\"A1\").MergeArea.Value = 1",
+        "\tRange(\"B1\").Select",
+    ]);
     assert_eq!(rewrite(&source), (expected, vec![(3, 4, None)]));
 }
 
@@ -353,7 +352,7 @@ fn a_continued_select_goes_with_all_its_lines() {
         "    Range(\"B1\").Select",
     ]);
     let expected = module(&[
-        "    Range(\"A1\").Value = _",
+        "    Range(\"A1\").MergeArea.Value = _",
         "        1",
         "    Range(\"B1\").Select",
     ]);
@@ -370,7 +369,7 @@ fn a_range_written_over_lines_is_copied_as_it_is_written() {
     ]);
     let expected = module(&[
         "    Range( _",
-        "        \"A1\").Value = 1",
+        "        \"A1\").MergeArea.Value = 1",
         "    Range(\"B1\").Select",
     ]);
     assert_eq!(rewrite(&source), (expected, vec![(3, 5, None)]));
@@ -380,7 +379,7 @@ fn a_range_written_over_lines_is_copied_as_it_is_written() {
 fn line_endings_of_every_kind_are_kept() {
     let source =
         "Sub A()\nRange(\"A1\").Select\rSelection.Value = 1\r\nRange(\"B1\").Select\nEnd Sub";
-    let expected = "Sub A()\nRange(\"A1\").Value = 1\r\nRange(\"B1\").Select\nEnd Sub";
+    let expected = "Sub A()\nRange(\"A1\").MergeArea.Value = 1\r\nRange(\"B1\").Select\nEnd Sub";
     assert_eq!(
         rewrite_with(source, &facts(&[], false)),
         (expected.to_owned(), vec![(2, 3, None)])
@@ -686,7 +685,7 @@ fn a_variable_the_stretch_does_not_assign_to_is_stable() {
         "    Cells(r, 2).Select",
     ]);
     let expected = module(&[
-        "    Cells(r, 1).Value = r",
+        "    Cells(r, 1).MergeArea.Value = r",
         "    n = r",
         "    Cells(r, 2).Select",
     ]);
@@ -740,8 +739,8 @@ fn a_statement_on_activecell_after_a_select_of_a_single_cell_names_the_cell() {
         "    Range(\"B1\").Select",
     ]);
     let expected = module(&[
-        "    Range(\"A1\").Copy",
-        "    Range(\"A1\").Value = 1",
+        "    Range(\"A1\").MergeArea.Copy",
+        "    Range(\"A1\").MergeArea.Cells(1, 1).Value = 1",
         "    Range(\"B1\").Select",
     ]);
     assert_eq!(rewrite(&source), (expected, vec![(3, 4, None)]));

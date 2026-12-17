@@ -1,17 +1,19 @@
 //! The rewrite of `select-then-selection` and of `select-then-activecell`,
 //! which is one rewrite: the select deleted, and each statement on
 //! `Selection` or `ActiveCell` up to the next range selection made to name
-//! the range itself (ADR-0006).
+//! the cell selected itself (ADR-0006).
 //!
-//! A finding's select is `X.Select`. The stretch is the statements after it
-//! up to the next range selection of its procedure, that one included: the
-//! statement that replaces it. In the stretch, a statement that begins with
-//! `Selection` begins with `X` instead, and `With Selection` becomes
-//! `With X`. So does one that begins with `ActiveCell`, and `With
-//! ActiveCell`, where `X` is a single cell ([`single_cell`]): only then is
-//! the active cell certainly `X` (#108). `X` is copied as the source has it.
-//! Either rule's finding is rewritten the same way, so a stretch that holds
-//! statements on both is rewritten whole, or not at all.
+//! A finding's select is `X.Select`, where `X` is a single cell
+//! ([`single_cell`]). The stretch is the statements after it up to the next
+//! range selection of its procedure, that one included: the statement that
+//! replaces it. After a select of a cell, `Selection` is the cell's merged
+//! area and `ActiveCell` that area's top-left cell, and a cell that is not
+//! merged is its own merged area (ADR-0008). So in the stretch a statement
+//! that begins with `Selection` begins with `X.MergeArea` instead, and one
+//! that begins with `ActiveCell` with `X.MergeArea.Cells(1, 1)`; `With
+//! Selection` and `With ActiveCell` become `With` the same. `X` is copied as
+//! the source has it. Either rule's finding is rewritten the same way, so a
+//! stretch that holds statements on both is rewritten whole, or not at all.
 //!
 //! Each condition is tried in the order of [`Refusal::ALL`], and the first
 //! that fails is the finding's refusal. Every one is read from the tokens
@@ -93,11 +95,19 @@ pub(super) fn rewrite<'a>(
     let named = text.of(range);
     let mut edits = vec![text.delete(select)];
     for statement in stretch {
-        // An `ActiveCell` here is one `stable` saw `X` to be a single cell
-        // for.
-        let on = leading(statement.words())
-            .filter(|name| is(name, "Selection") || is(name, "ActiveCell"));
-        edits.extend(on.map(|name| text.replace(name, named)));
+        let Some(name) = leading(statement.words()) else {
+            continue;
+        };
+        let Some(through) = [
+            ("Selection", ".MergeArea"),
+            ("ActiveCell", ".MergeArea.Cells(1, 1)"),
+        ]
+        .into_iter()
+        .find_map(|(active, through)| is(name, active).then_some(through)) else {
+            continue;
+        };
+        edits.push(text.replace(name, named));
+        edits.push(text.append(name, through));
     }
     Ok(edits)
 }
