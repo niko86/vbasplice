@@ -64,4 +64,4 @@ vbasplice = { path = ".", features = ["fixtures"] }
 # A real Excel, asked whether it opens a package clean, as ADR-0002 decides.
 # Pinned by `rev`, because the oracle's behaviour is part of what a verdict
 # means. Only ignored tests ask it, so CI builds it and never runs it.
-excel-oracle = { git = "https://github.com/niko86/excel-oracle", rev = "67cb959d2daafa4c9d68ca09ecb820667ff1bd43" }
+office-oracle = { git = "https://github.com/niko86/office-oracle", rev = "769522ba8207cfe8dccade9b4ed6ee65314273ac" }

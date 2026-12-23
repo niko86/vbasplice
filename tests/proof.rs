@@ -1,5 +1,5 @@
 //! Does Excel leave the same workbook state after two macros? Issue #96: the
-//! proof in Excel that a rewrite is held to (#95), through `excel-oracle`
+//! proof in Excel that a rewrite is held to (#95), through `office-oracle`
 //! (ADR-0002), with the harness's own cases, each a pair of macros written
 //! by hand. The harness is `tests/support/proof.rs`.
 //!
@@ -14,7 +14,7 @@ mod support;
 
 use std::path::PathBuf;
 
-use excel_oracle::{Ran, Verdict};
+use office_oracle::{Ran, Verdict};
 
 use support::fixture::{Module, Package, Project, projects};
 use support::proof::{
@@ -301,7 +301,7 @@ fn a_side_has_a_workbook_state_only_where_the_handler_read_one() {
         Some(Err("failed: #NAME?".to_owned()))
     );
     assert_eq!(
-        state(&Outcome::Asked(Some(Err(Verdict::Repair)))),
+        state(&Outcome::Asked(Some(Err(Verdict::Repair(None))))),
         Some(Err("repair".to_owned()))
     );
     assert_eq!(
@@ -364,7 +364,7 @@ fn a_case_holds_where_its_states_are_equal_or_unequal_as_it_says_and_hold_its_it
     assert_eq!(
         compared(
             &equal,
-            &[left(a), Outcome::Asked(Some(Err(Verdict::Repair)))]
+            &[left(a), Outcome::Asked(Some(Err(Verdict::Repair(None))))]
         ),
         Some(Err(
             "not compared: the other side left no workbook state".to_owned()
@@ -387,7 +387,10 @@ fn the_report_is_a_row_per_case_and_side_each_column_as_wide_as_its_widest_cell(
         Proved {
             saved_by: "mac-16.115.3".to_owned(),
             case: unequal,
-            sides: [left(state), Outcome::Asked(Some(Err(Verdict::Repair)))],
+            sides: [
+                left(state),
+                Outcome::Asked(Some(Err(Verdict::Repair(None)))),
+            ],
         },
     ];
     assert_eq!(

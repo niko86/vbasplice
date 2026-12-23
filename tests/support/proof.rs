@@ -1,5 +1,5 @@
 //! The proof in Excel (#96): whether two macros leave the same workbook
-//! state, asked of a real Excel through `excel-oracle` (ADR-0002) as it is.
+//! state, asked of a real Excel through `office-oracle` (ADR-0002) as it is.
 //!
 //! A [`Case`] is a pair of macros, each a `Module1` source declaring `Macro`,
 //! and whether the two must leave equal workbook states or unequal ones. For
@@ -39,7 +39,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use excel_oracle::{Ran, Verdict};
+use office_oracle::{Ran, Verdict};
 use vbasplice::language::{ModuleKind, ProjectFacts};
 
 /// The variable naming the directory the starting packages live in, as for
@@ -107,7 +107,7 @@ pub struct Proved<'a> {
 
 /// Ask Excel about every case over every starting package, print the report,
 /// and fail where a case did not hold. Absent [`DIRECTORY`] it skips before
-/// writing or asking anything. With `EXCEL_ORACLE=require` the oracle itself
+/// writing or asking anything. With `OFFICE_ORACLE=require` the oracle itself
 /// fails where it cannot answer; otherwise a side it cannot answer is a skip.
 pub fn prove(cases: &[Case]) {
     let root = match probe(std::env::var(DIRECTORY).ok().as_deref()) {
@@ -131,7 +131,7 @@ pub fn prove(cases: &[Case]) {
                     Ok(written) => {
                         let path =
                             scratch.put(&written_name(&saved_by, case.name, SIDES[n]), &written);
-                        Outcome::Asked(excel_oracle::asked_ran(&path, STATE))
+                        Outcome::Asked(office_oracle::asked_ran(&path, STATE))
                     }
                     Err(why) => Outcome::NotWritten(why),
                 }
@@ -430,7 +430,7 @@ fn header(package: &[u8], module: &str) -> Result<(String, &'static str), String
 fn label(verdict: &Verdict) -> String {
     match verdict {
         Verdict::Clean => "clean".to_owned(),
-        Verdict::Repair => "repair".to_owned(),
+        Verdict::Repair(_) => "repair".to_owned(),
         Verdict::Unavailable(why) => format!("unavailable: {why}"),
     }
 }

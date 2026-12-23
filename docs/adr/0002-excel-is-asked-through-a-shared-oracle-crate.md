@@ -4,6 +4,8 @@ Only a real Excel can say whether it opens a package clean and which code it the
 
 What moves is the harness: the verdict (clean, repair, unavailable), the questions asked after a clean open (`protection`, and `ran`, which runs a named function and answers what it returned or why Excel could not run it), and xlsplice's ADR-0006, which explains how Excel is driven. What stays is each tool's cases, beside the writer they judge. A vbasplice case builds its packages in the same test that hands them to Excel. The variables become `EXCEL_ORACLE=require` and `EXCEL_ORACLE_TRACE`.
 
+*The crate was renamed `office-oracle` on 2026-12-22, once it asked Word too, and the variables `OFFICE_ORACLE` and `OFFICE_ORACLE_TRACE`. The decision stands.*
+
 ## Considered options
 
 - **Ask "which code ran" from xlsplice's oracle, and hand it vbasplice's packages through a directory outside both repositories.** Rejected. #12 would force the split later anyway, on top of a cross-repository arrangement built only for #29.
