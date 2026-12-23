@@ -1,5 +1,5 @@
 //! Which code does Excel run in a package it saved, once `Probe` is changed?
-//! Issues #33 and #36, the survey of #29, through `excel-oracle` (ADR-0002) to
+//! Issues #33 and #36, the survey of #29, through `office-oracle` (ADR-0002) to
 //! a real Excel.
 //!
 //! The starting packages are kept outside every repository, in the directory
@@ -17,7 +17,7 @@
 //! or the library refuses is a row too, saying why.
 //!
 //! The survey reports and asserts nothing about what Excel did. It fails only
-//! where the oracle's own policy fails: `EXCEL_ORACLE=require`, and no
+//! where the oracle's own policy fails: `OFFICE_ORACLE=require`, and no
 //! answer. It drives Excel, so it is ignored, and runs only when asked for by
 //! name on a machine with Excel. Absent the variable it skips, before writing
 //! or asking anything. What the variables mean, which files are starting
@@ -29,7 +29,7 @@ mod support;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use excel_oracle::{Ran, Verdict};
+use office_oracle::{Ran, Verdict};
 
 use support::fixture::{Package, Signature, projects};
 use support::variant::{Refusal, Variant, write, write_by_put};
@@ -80,7 +80,7 @@ fn each_starting_package_and_its_variants_are_asked_what_probe_returns() {
         };
         rows.push(row(
             ORIGINAL,
-            Outcome::Asked(excel_oracle::asked_ran(&package, PROBE)),
+            Outcome::Asked(office_oracle::asked_ran(&package, PROBE)),
         ));
         for variant in Variant::ALL
             .into_iter()
@@ -91,7 +91,7 @@ fn each_starting_package_and_its_variants_are_asked_what_probe_returns() {
                 Ok(written) => {
                     let path =
                         variants.put(&written_name(&saved_by, variant.name()), &written.package);
-                    Outcome::Asked(excel_oracle::asked_ran(&path, PROBE))
+                    Outcome::Asked(office_oracle::asked_ran(&path, PROBE))
                 }
                 Err(refusal) => Outcome::NotWritten(refusal),
             };
@@ -100,7 +100,7 @@ fn each_starting_package_and_its_variants_are_asked_what_probe_returns() {
         let outcome = match write_by_put(&bytes) {
             Ok(written) => {
                 let path = variants.put(&written_name(&saved_by, PUT), &written);
-                Outcome::Asked(excel_oracle::asked_ran(&path, PROBE))
+                Outcome::Asked(office_oracle::asked_ran(&path, PROBE))
             }
             Err(refusal) => Outcome::NotWritten(refusal),
         };
@@ -207,7 +207,7 @@ enum Outcome {
 fn label(verdict: Option<&Verdict>) -> String {
     match verdict {
         Some(Verdict::Clean) => "clean".to_owned(),
-        Some(Verdict::Repair) => "repair".to_owned(),
+        Some(Verdict::Repair(_)) => "repair".to_owned(),
         Some(Verdict::Unavailable(why)) => format!("unavailable: {why}"),
         None => "no answer".to_owned(),
     }
@@ -384,7 +384,7 @@ fn a_refused_variant_says_it_was_not_written_and_why_and_shows_no_probe() {
 fn a_package_asked_shows_the_verdict_and_what_probe_did_only_after_a_clean_open() {
     let said = |answer| said(&Outcome::Asked(answer));
     assert_eq!(said(None), ["no answer", ""]);
-    assert_eq!(said(Some(Err(Verdict::Repair))), ["repair", ""]);
+    assert_eq!(said(Some(Err(Verdict::Repair(None)))), ["repair", ""]);
     assert_eq!(
         said(Some(Ok(Ran::Returned("old".into())))),
         ["clean", "\"old\""]
@@ -416,7 +416,10 @@ fn the_table_has_a_column_each_as_wide_as_its_widest_cell() {
             "stomp",
             Outcome::Asked(Some(Ok(Ran::Failed("#NAME?".into())))),
         ),
-        row("version-only", Outcome::Asked(Some(Err(Verdict::Repair)))),
+        row(
+            "version-only",
+            Outcome::Asked(Some(Err(Verdict::Repair(None)))),
+        ),
         row("purge", Outcome::Asked(None)),
         row("purge, raw chunk", Outcome::NotWritten(Refusal::NoPCode)),
     ];

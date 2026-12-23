@@ -1,7 +1,7 @@
 # The proof on Windows: a wizard for niko86/vbasplice#46 and #37.
 #
 # It walks the owner, at a Windows machine with Excel, through proving
-# excel-oracle's `ran` on Windows (#46, PR niko86/excel-oracle#4's procedure)
+# office-oracle's `ran` on Windows (#46, PR niko86/excel-oracle#4's procedure)
 # and then running vbasplice's survey there for #29's Windows rows (#37).
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\windows-proof.ps1
@@ -277,17 +277,17 @@ if ($State.OpenedBy -and $State.Oracle -and (Test-Skip $t "this Excel is $($Stat
     $here = Split-Path -Parent $PSScriptRoot
     $State.Vbasplice = Read-Answer 'The vbasplice checkout:' $(if ($State.Vbasplice) { $State.Vbasplice } else { $here })
     if (-not (Test-Path (Join-Path $State.Vbasplice 'Cargo.toml'))) { Stop-Wizard "No vbasplice checkout at $($State.Vbasplice)." }
-    $pin = ([regex]::Match((Get-Content (Join-Path $State.Vbasplice 'Cargo.toml') -Raw), 'excel-oracle\s*=.*rev\s*=\s*"([0-9a-f]+)"')).Groups[1].Value
-    if (-not $pin) { Stop-Wizard 'No excel-oracle rev found in vbasplice''s Cargo.toml.' }
-    Say "vbasplice pins excel-oracle at $pin. #46 runs that commit: it is where excel-oracle PR #4 merged."
-    $State.Oracle = Read-Answer 'The excel-oracle checkout:' $(if ($State.Oracle) { $State.Oracle } else { Join-Path (Split-Path -Parent $State.Vbasplice) 'excel-oracle' })
+    $pin = ([regex]::Match((Get-Content (Join-Path $State.Vbasplice 'Cargo.toml') -Raw), 'office-oracle\s*=.*rev\s*=\s*"([0-9a-f]+)"')).Groups[1].Value
+    if (-not $pin) { Stop-Wizard 'No office-oracle rev found in vbasplice''s Cargo.toml.' }
+    Say "vbasplice pins office-oracle at $pin. The counts #46 expects are from its PR #4, and a later pin has more cases."
+    $State.Oracle = Read-Answer 'The office-oracle checkout:' $(if ($State.Oracle) { $State.Oracle } else { Join-Path (Split-Path -Parent $State.Vbasplice) 'office-oracle' })
     if (-not (Test-Path (Join-Path $State.Oracle 'Cargo.toml'))) {
-        if (-not (Confirm-Step "No checkout there. Clone https://github.com/niko86/excel-oracle into it?" -DefaultYes)) { Stop-Wizard 'excel-oracle is needed for #46.' }
-        if ($DryRun) { Note "(dry run) git clone https://github.com/niko86/excel-oracle $($State.Oracle)" } else { & git clone https://github.com/niko86/excel-oracle $State.Oracle }
+        if (-not (Confirm-Step "No checkout there. Clone https://github.com/niko86/office-oracle into it?" -DefaultYes)) { Stop-Wizard 'office-oracle is needed for #46.' }
+        if ($DryRun) { Note "(dry run) git clone https://github.com/niko86/office-oracle $($State.Oracle)" } else { & git clone https://github.com/niko86/office-oracle $State.Oracle }
     }
     $head = & git -C $State.Oracle rev-parse HEAD 2>$null
     if ($head -ne $pin) {
-        Warn "excel-oracle is at $head, not at the pin. PR #4's expected counts hold at the pin."
+        Warn "office-oracle is at $head, not at the pin."
         $dirty = & git -C $State.Oracle status --porcelain 2>$null
         if ($dirty) { Warn 'Its working tree has changes, so it is left as it is.' }
         elseif (Confirm-Step "Check out the pin there (detached; 'git checkout master' goes back)?" -DefaultYes) {
@@ -326,7 +326,7 @@ $Packages = Read-OutsideFolder 'Folder for EXCEL_ORACLE_PACKAGES, for this Excel
 $State[$key] = $Packages; Save-State
 $missing = { @($Need | Where-Object { -not (Test-Path (Join-Path $Packages $_)) }) }
 if ((& $missing).Count -eq 0 -and (Test-Skip $t 'all four packages are there')) { } else {
-    Say 'excel-oracle needs four packages in that folder. Two you save by hand in THIS Excel, one the wizard makes, one comes from the Mac.'
+    Say 'office-oracle needs four packages in that folder. Two you save by hand in THIS Excel, one the wizard makes, one comes from the Mac.'
     while ((& $missing).Count -gt 0) {
         $gone = & $missing
         Write-Host ''; Say ('Missing: ' + ($gone -join ', '))
@@ -356,7 +356,7 @@ $L = @{ Unit = Join-Path $Work '46-unit-tests.log'; Questions = Join-Path $Work 
 $Draft = Join-Path $Work 'comment-46.md'
 $ran = @($L.Values | Where-Object { Test-Path $_ }).Count -eq 3
 if ($ran -and (Test-Skip $t 'its three logs are there')) { } else {
-    Say 'This runs excel-oracle PR #4''s procedure, in the excel-oracle checkout, in three steps.'
+    Say 'This runs office-oracle PR #4''s procedure, in the office-oracle checkout, in three steps.'
     Note 'The first build compiles everything and takes a few minutes. Expected results are shown after each step.'
     Wait-ExcelClosed; Show-HangAdvice; Wait-Enter 'Press Enter to start'
     foreach ($f in @($L.Values) + $Draft) { Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue }
@@ -365,10 +365,10 @@ if ($ran -and (Test-Skip $t 'its three logs are there')) { } else {
         [void](Invoke-Logged $L.Unit 'cargo' @('test', '--locked'))
         Note 'Expected: 13 passed (lib), then 5 passed; 0 failed; 7 ignored (tests/oracle.rs).'
         Wait-Enter 'Press Enter for the questions'
-        Invoke-WithEnv @{ EXCEL_ORACLE = 'require'; EXCEL_ORACLE_TRACE = '1'; EXCEL_ORACLE_PACKAGES = $Packages } {
+        Invoke-WithEnv @{ OFFICE_ORACLE = 'require'; OFFICE_ORACLE_TRACE = '1'; EXCEL_ORACLE_PACKAGES = $Packages } {
             [void](Invoke-Logged $L.Questions 'cargo' @('test', '--locked', '--test', 'oracle', '--', '--ignored', '--nocapture', 'on_windows'))
             Note 'Expected: returns-old Probe Ok(Returned("old")); raises Probe Ok(Failed("#VALUE!"));'
-            Note '          returns-old NoSuchFunction Ok(Failed("#NAME?")); needs-repair Err(Repair); fails-to-load: whatever it says.'
+            Note '          returns-old NoSuchFunction Ok(Failed("#NAME?")); needs-repair Err(Repair(None)); fails-to-load: whatever it says.'
             Wait-Enter 'Press Enter for the whole suite'
             Wait-ExcelClosed
             [void](Invoke-Logged $L.Suite 'cargo' @('test', '--locked', '--', '--ignored', '--test-threads=1'))
@@ -397,7 +397,7 @@ if ((Test-Path $Draft) -and (Test-Skip $t "the draft is at $Draft")) { } else {
     $f = '```'; $o = New-Object System.Collections.Generic.List[string]
     $o.Add("## The proof on Windows, $(Get-Date -Format yyyy-MM-dd): $($State.OpenedBy)"); $o.Add('')
     $o.Add("**Excel:** $($State.Version), $($State.Bits)-bit. Click-to-Run platform: $($State.Platform). ``AutomationSecurity``: $($State.AutomationSecurity).")
-    $o.Add("**excel-oracle:** ``$((& git -C $State.Oracle rev-parse --short HEAD 2>$null))``, run with ``EXCEL_ORACLE=require``, ``EXCEL_ORACLE_TRACE=1`` and ``EXCEL_ORACLE_PACKAGES`` set in the same process.")
+    $o.Add("**office-oracle:** ``$((& git -C $State.Oracle rev-parse --short HEAD 2>$null))``, run with ``OFFICE_ORACLE=require``, ``OFFICE_ORACLE_TRACE=1`` and ``EXCEL_ORACLE_PACKAGES`` set in the same process.")
     $o.Add('**Packages:** `returns-old.xlsm` and `raises.xlsm` saved by hand by this Excel. `needs-repair.xlsm` is `returns-old.xlsm` with its worksheet''s `dimension` moved after `sheetData`. `fails-to-load.xlsm` is the Mac''s raw-chunk package, carried over by hand. All kept outside every repository.'); $o.Add('')
     $o.Add('**`cargo test --locked`** (expected: 13 passed, then 5 passed, 0 failed, 7 ignored):'); $o.Add($f)
     foreach ($x in (Select-LogText $L.Unit '^test result:.*')) { $o.Add($x) }; $o.Add($f); $o.Add('')
@@ -412,7 +412,7 @@ if ((Test-Path $Draft) -and (Test-Skip $t "the draft is at $Draft")) { } else {
     $o.Add('**Hangs:** ' + $(if ($hung) { $hang } else { 'none.' })); $o.Add('')
     $o.Add('**The whole suite** (`cargo test --locked -- --ignored --test-threads=1`):'); $o.Add($f)
     foreach ($x in (Select-LogText $L.Suite '^test result:.*|.*\.\.\. FAILED$|.*panicked at.*|^\s+(left|right).*|.*Visual Basic.*')) { $o.Add($x) }; $o.Add($f); $o.Add('')
-    $o.Add('Not run here: xlsplice''s oracle suite through excel-oracle, which is #46''s fourth criterion.')
+    $o.Add('Not run here: xlsplice''s oracle suite through office-oracle, which is #46''s fourth criterion.')
     Write-Utf8 $Draft (Hide-Identity ($o -join "`r`n"))
     Good "drafted: $Draft"
     Note 'Read it before posting. The wizard posts nothing.'
@@ -439,7 +439,7 @@ if ((Test-Path $mine) -and (Test-Skip $t "$($State.OpenedBy).xlsm is there")) { 
 }
 while (-not (Test-Path (Join-Path $State.Probe "$MacStem.xlsm"))) {
     Warn "The Mac's starting package is not there. For the cross runs (saved by Mac, opened here), copy the Mac's"
-    Say  "hand-saved returns-old.xlsm (excel-oracle's) into this folder by hand, renamed $MacStem.xlsm. It is never committed."
+    Say  "hand-saved returns-old.xlsm (office-oracle's) into this folder by hand, renamed $MacStem.xlsm. It is never committed."
     $a = Read-Host '  Press Enter to look again, or type skip to run without it'
     if ($a -eq 'skip') { break }
 }
@@ -454,7 +454,7 @@ if ((Test-Path $Survey) -and (Test-Skip $t "the survey log is there, from $((Get
     Remove-Item -LiteralPath $Survey -ErrorAction SilentlyContinue
     Push-Location $State.Vbasplice
     try {
-        Invoke-WithEnv @{ VBASPLICE_PROBE = $State.Probe; VBASPLICE_OPENED_BY = $State.OpenedBy; EXCEL_ORACLE = 'require' } {
+        Invoke-WithEnv @{ VBASPLICE_PROBE = $State.Probe; VBASPLICE_OPENED_BY = $State.OpenedBy; OFFICE_ORACLE = 'require' } {
             [void](Invoke-Logged $Survey 'cargo' @('test', '--test', 'survey', '--', '--ignored', '--nocapture', '--test-threads=1'))
         }
     } finally { Pop-Location }
